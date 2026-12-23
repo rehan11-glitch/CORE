@@ -1,13 +1,12 @@
+
 import streamlit as st
 import fitz
 import hashlib
 import json
+import os
 import re
 import html
-import os
 import numpy as np
-
-from sentence_transformers import SentenceTransformer
 from groq import Groq
 
 try:
@@ -15,1244 +14,1578 @@ try:
 except ImportError:
     Document = None
 
+try:
+    from sentence_transformers import SentenceTransformer
+except ImportError:
+    SentenceTransformer = None
 
-# =====================================================
-# 1. CONFIGURATION
-# =====================================================
+
+# =========================================================
+# CORE CONFIGURATION
+# =========================================================
 
 st.set_page_config(
     page_title="CORE | Intelligent Document AI",
     page_icon="🟠",
     layout="wide",
-    initial_sidebar_state="expanded"
+    initial_sidebar_state="expanded",
 )
 
-if "theme" not in st.session_state:
-    st.session_state.theme = "Dark"
+MODEL_ID = "openai/gpt-oss-120b"
+EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+DEFAULTS = {
+    "theme": "Dark",
+    "messages": [],
+    "documents": {},
+    "verify_report": None,
+    "manual_api_key": "",
+}
 
-if "documents" not in st.session_state:
-    st.session_state.documents = []
-
-if "verify_report" not in st.session_state:
-    st.session_state.verify_report = None
-
-
-# =====================================================
-# 2. HTML RENDER HELPER (prevents Markdown code blocks)
-# =====================================================
-
-def render_html(html_str: str):
-    """Render raw HTML without Streamlit Markdown treating indentation as code."""
-    if hasattr(st, "html"):
-        st.html(html_str)
-    else:
-        compact = re.sub(r"\n\s*", "", html_str)
-        st.markdown(compact, unsafe_allow_html=True)
+for key, value in DEFAULTS.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 
-def render_sidebar_html(html_str: str):
-    """Same as render_html, but for the sidebar context."""
-    if hasattr(st.sidebar, "html"):
-        st.sidebar.html(html_str)
-    else:
-        compact = re.sub(r"\n\s*", "", html_str)
-        st.sidebar.markdown(compact, unsafe_allow_html=True)
+# =========================================================
+# THEME SYSTEM
+# =========================================================
+
+DARK = st.session_state.theme == "Dark"
+
+if DARK:
+    C = {
+        "bg": "#101113",
+        "panel": "#191B1F",
+        "panel2": "#202329",
+        "text": "#F5F5F2",
+        "muted": "#A4A7AE",
+        "line": "#30343B",
+        "accent": "#FF7A1A",
+        "accent2": "#FF9B4A",
+        "input": "#15171A",
+        "soft": "#2A211B",
+        "success": "#39C98A",
+        "danger": "#FF6868",
+    }
+else:
+    C = {
+        "bg": "#F5F5F2",
+        "panel": "#FFFFFF",
+        "panel2": "#F0F1F2",
+        "text": "#191A1C",
+        "muted": "#6F737A",
+        "line": "#E2E4E7",
+        "accent": "#F26A13",
+        "accent2": "#D95708",
+        "input": "#FFFFFF",
+        "soft": "#FFF0E5",
+        "success": "#16885B",
+        "danger": "#D94848",
+    }
 
 
-# =====================================================
-# 3. API CONFIGURATION
-# =====================================================
+st.markdown(
+    f"""
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap');
+
+    :root {{
+        --core-bg: {C['bg']};
+        --core-panel: {C['panel']};
+        --core-panel2: {C['panel2']};
+        --core-text: {C['text']};
+        --core-muted: {C['muted']};
+        --core-line: {C['line']};
+        --core-accent: {C['accent']};
+        --core-soft: {C['soft']};
+    }}
+
+    html, body, [data-testid="stAppViewContainer"] {{
+        background: var(--core-bg);
+        color: var(--core-text);
+        font-family: 'DM Sans', sans-serif;
+    }}
+
+    [data-testid="stHeader"] {{
+        background: transparent;
+    }}
+
+    [data-testid="stSidebar"] {{
+        background: var(--core-panel);
+        border-right: 1px solid var(--core-line);
+    }}
+
+    .block-container {{
+        padding-top: 1.5rem;
+        padding-bottom: 3rem;
+        max-width: 1450px;
+    }}
+
+    h1, h2, h3 {{
+        font-family: 'Space Grotesk', sans-serif !important;
+        color: var(--core-text) !important;
+    }}
+
+    p, label, li {{
+        color: var(--core-text);
+    }}
+
+    .core-brand {{
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin: 4px 0 8px 0;
+    }}
+
+    .core-mark {{
+        width: 54px;
+        height: 54px;
+        border-radius: 17px;
+        background: var(--core-accent);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 8px 26px rgba(242,106,19,.23);
+        flex-shrink: 0;
+    }}
+
+    .core-wordmark {{
+        font-family: 'Space Grotesk', sans-serif;
+        font-size: 34px;
+        line-height: 1;
+        font-weight: 700;
+        letter-spacing: -1.8px;
+        color: var(--core-text);
+    }}
+
+    .core-subtitle {{
+        color: var(--core-muted);
+        font-size: 13px;
+        margin-top: 5px;
+    }}
+
+    .eyebrow {{
+        font-size: 11px;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+        font-weight: 800;
+        color: var(--core-accent);
+    }}
+
+    .hero {{
+        background: linear-gradient(
+            135deg,
+            var(--core-panel),
+            var(--core-panel2)
+        );
+        border: 1px solid var(--core-line);
+        border-radius: 24px;
+        padding: 26px 28px;
+        margin: 16px 0 22px 0;
+    }}
+
+    .hero h1 {{
+        font-size: 30px;
+        margin: 7px 0 6px 0;
+    }}
+
+    .hero p {{
+        color: var(--core-muted);
+        margin: 0;
+        font-size: 14px;
+    }}
+
+    .metric {{
+        background: var(--core-panel);
+        border: 1px solid var(--core-line);
+        border-radius: 17px;
+        padding: 16px 18px;
+        min-height: 88px;
+    }}
+
+    .metric-label {{
+        font-size: 11px;
+        color: var(--core-muted);
+        text-transform: uppercase;
+        letter-spacing: 1.2px;
+        font-weight: 700;
+    }}
+
+    .metric-value {{
+        font-family: 'Space Grotesk';
+        font-size: 24px;
+        font-weight: 700;
+        margin-top: 5px;
+        color: var(--core-text);
+    }}
+
+    .panel {{
+        background: var(--core-panel);
+        border: 1px solid var(--core-line);
+        border-radius: 18px;
+        padding: 18px 20px;
+        margin: 10px 0;
+    }}
+
+    .muted {{
+        color: var(--core-muted) !important;
+    }}
+
+    .status-pill {{
+        display: inline-block;
+        padding: 5px 10px;
+        border-radius: 99px;
+        background: var(--core-soft);
+        color: var(--core-accent);
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: .5px;
+    }}
+
+    div.stButton > button,
+    div.stDownloadButton > button {{
+        border-radius: 11px;
+        border: 1px solid var(--core-line);
+        font-weight: 700;
+        min-height: 42px;
+    }}
+
+    div.stButton > button[kind="primary"] {{
+        background: var(--core-accent);
+        color: #fff;
+        border: 0;
+    }}
+
+    div.stButton > button:hover,
+    div.stDownloadButton > button:hover {{
+        border-color: var(--core-accent);
+        color: var(--core-accent);
+    }}
+
+    [data-testid="stTextInput"] input,
+    [data-testid="stTextArea"] textarea {{
+        background: var(--core-input);
+        color: var(--core-text);
+        border: 1px solid var(--core-line);
+        border-radius: 10px;
+    }}
+
+    [data-testid="stFileUploader"] section {{
+        background: var(--core-panel2);
+        border: 1px dashed var(--core-line);
+        border-radius: 14px;
+    }}
+
+    [data-testid="stTabs"] button {{
+        font-weight: 700;
+    }}
+
+    [data-testid="stAlert"] {{
+        border-radius: 12px;
+    }}
+
+    .stChatMessage {{
+        border: 1px solid var(--core-line);
+        border-radius: 14px;
+    }}
+
+    hr {{
+        border-color: var(--core-line);
+    }}
+
+    footer {{
+        visibility: hidden;
+    }}
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# =========================================================
+# CORE LOGO
+# =========================================================
+
+def logo_svg():
+    return """
+    <svg width="34" height="34"
+         viewBox="0 0 64 64"
+         fill="none"
+         xmlns="http://www.w3.org/2000/svg">
+
+        <path
+            d="M47.5 17.5C43.4 13.4 38.1 11
+            31.8 11C19.9 11 11 20.1 11 32
+            S19.9 53 31.8 53C38.1 53
+            43.4 50.6 47.5 46.5"
+            stroke="white"
+            stroke-width="8"
+            stroke-linecap="round"
+        />
+
+        <path
+            d="M35 32H52"
+            stroke="white"
+            stroke-width="8"
+            stroke-linecap="round"
+        />
+
+    </svg>
+    """
+
+
+# =========================================================
+# GROQ AI CONNECTION
+# =========================================================
 
 def get_api_key():
+
     try:
-        return st.secrets["GROQ_API_KEY"]
+        secret_key = st.secrets.get("GROQ_API_KEY", "")
     except Exception:
-        return os.getenv("GROQ_API_KEY")
-
-
-def get_client():
-    key = get_api_key()
-    if not key:
-        return None
-    return Groq(api_key=key)
-
-
-# =====================================================
-# 4. EMBEDDED CORE LOGO (single-line SVG)
-# =====================================================
-
-CORE_LOGO = (
-    '<svg width="72" height="72" viewBox="0 0 100 100" '
-    'xmlns="http://www.w3.org/2000/svg">'
-    '<defs>'
-    '<linearGradient id="coreGrad" x1="0%" y1="0%" x2="100%" y2="100%">'
-    '<stop offset="0%" stop-color="#FB923C"/>'
-    '<stop offset="100%" stop-color="#EA580C"/>'
-    '</linearGradient>'
-    '<filter id="coreShadow" x="-30%" y="-30%" width="160%" height="160%">'
-    '<feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#F97316" flood-opacity="0.35"/>'
-    '</filter>'
-    '</defs>'
-    '<rect width="100" height="100" rx="26" fill="url(#coreGrad)" filter="url(#coreShadow)"/>'
-    '<path d="M68 29 C58 18 39 19 27 32 C12 49 20 76 41 82 C52 86 64 81 71 72" '
-    'stroke="white" stroke-width="11" fill="none" stroke-linecap="round"/>'
-    '<circle cx="68" cy="50" r="7" fill="white"/>'
-    '</svg>'
-)
-
-
-# =====================================================
-# 5. THEME TOKENS
-# =====================================================
-
-dark = st.session_state.theme == "Dark"
-
-if dark:
-    bg          = "#0E1013"
-    bg_elev     = "#15181C"
-    card        = "#1A1E23"
-    card_soft   = "#20252B"
-    text        = "#F5F5F4"
-    text_dim    = "#D4D4D8"
-    muted       = "#8B8F98"
-    border      = "#2A2F36"
-    border_soft = "#22272D"
-    accent      = "#F97316"
-    accent_soft = "rgba(249,115,22,0.12)"
-    success     = "#22C55E"
-    danger      = "#EF4444"
-    warning     = "#F59E0B"
-    shadow      = "0 8px 30px rgba(0,0,0,0.45)"
-    shadow_sm   = "0 2px 8px rgba(0,0,0,0.35)"
-else:
-    bg          = "#F6F7F9"
-    bg_elev     = "#FFFFFF"
-    card        = "#FFFFFF"
-    card_soft   = "#F1F3F6"
-    text        = "#18181B"
-    text_dim    = "#3F3F46"
-    muted       = "#71717A"
-    border      = "#E4E4E7"
-    border_soft = "#EFEFF2"
-    accent      = "#F97316"
-    accent_soft = "rgba(249,115,22,0.10)"
-    success     = "#16A34A"
-    danger      = "#DC2626"
-    warning     = "#D97706"
-    shadow      = "0 8px 30px rgba(24,24,27,0.08)"
-    shadow_sm   = "0 2px 8px rgba(24,24,27,0.06)"
-
-
-# =====================================================
-# 6. GLOBAL STYLES
-# =====================================================
-
-STYLE_CSS = f"""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500&display=swap');
-
-:root {{
-    --bg: {bg};
-    --bg-elev: {bg_elev};
-    --card: {card};
-    --card-soft: {card_soft};
-    --text: {text};
-    --text-dim: {text_dim};
-    --muted: {muted};
-    --border: {border};
-    --border-soft: {border_soft};
-    --accent: {accent};
-    --accent-soft: {accent_soft};
-    --success: {success};
-    --danger: {danger};
-    --warning: {warning};
-    --shadow: {shadow};
-    --shadow-sm: {shadow_sm};
-}}
-
-* {{
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-}}
-
-.stApp {{
-    background: var(--bg);
-    color: var(--text);
-}}
-
-.stApp::before {{
-    content: "";
-    position: fixed;
-    top: -200px;
-    right: -200px;
-    width: 600px;
-    height: 600px;
-    background: radial-gradient(circle, rgba(249,115,22,0.10), transparent 70%);
-    pointer-events: none;
-    z-index: 0;
-}}
-
-section[data-testid="stSidebar"] {{
-    background: var(--bg-elev);
-    border-right: 1px solid var(--border);
-}}
-
-section[data-testid="stSidebar"] > div {{
-    padding-top: 1.5rem;
-}}
-
-h1, h2, h3, h4 {{
-    color: var(--text);
-    letter-spacing: -0.02em;
-    font-weight: 700;
-}}
-
-p, label, span {{
-    color: var(--text-dim);
-}}
-
-.stButton > button {{
-    background: linear-gradient(135deg, #FB923C 0%, #F97316 50%, #EA580C 100%);
-    color: white;
-    border: none;
-    border-radius: 12px;
-    font-weight: 700;
-    font-size: 0.92rem;
-    letter-spacing: 0.02em;
-    min-height: 46px;
-    padding: 0 22px;
-    box-shadow: 0 4px 14px rgba(249,115,22,0.35);
-    transition: all 0.2s ease;
-}}
-
-.stButton > button:hover {{
-    transform: translateY(-1px);
-    box-shadow: 0 8px 22px rgba(249,115,22,0.45);
-    background: linear-gradient(135deg, #FB923C 0%, #F97316 60%, #EA580C 100%);
-    color: white;
-}}
-
-.stButton > button:active {{
-    transform: translateY(0);
-}}
-
-[data-testid="stFileUploader"] {{
-    border: 1.5px dashed var(--border);
-    border-radius: 16px;
-    padding: 14px;
-    background: var(--card);
-    transition: all 0.25s ease;
-}}
-
-[data-testid="stFileUploader"]:hover {{
-    border-color: var(--accent);
-    background: var(--accent-soft);
-}}
-
-.stTabs [data-baseweb="tab-list"] {{
-    gap: 8px;
-    background: var(--card);
-    padding: 6px;
-    border-radius: 14px;
-    border: 1px solid var(--border);
-    width: fit-content;
-}}
-
-.stTabs [data-baseweb="tab"] {{
-    border-radius: 10px;
-    padding: 10px 20px;
-    font-weight: 600;
-    color: var(--muted);
-    background: transparent;
-    border: none;
-}}
-
-.stTabs [aria-selected="true"] {{
-    color: white !important;
-    background: linear-gradient(135deg, #FB923C, #F97316) !important;
-    box-shadow: 0 4px 12px rgba(249,115,22,0.35);
-}}
-
-.stTabs [data-baseweb="tab-highlight"] {{
-    display: none;
-}}
-
-[data-testid="stChatInput"] {{
-    border-radius: 16px;
-    border: 1px solid var(--border);
-    background: var(--card);
-}}
-
-[data-testid="stChatInput"]:focus-within {{
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px var(--accent-soft);
-}}
-
-[data-testid="stMetric"] {{
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 20px 22px;
-    box-shadow: var(--shadow-sm);
-}}
-
-[data-testid="stMetricLabel"] {{
-    color: var(--muted) !important;
-    font-weight: 600;
-    font-size: 0.78rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-}}
-
-[data-testid="stMetricValue"] {{
-    color: var(--text) !important;
-    font-weight: 800;
-    font-size: 2rem;
-}}
-
-[data-testid="stVerticalBlockBorderWrapper"] {{
-    background: var(--card);
-    border: 1px solid var(--border) !important;
-    border-radius: 16px !important;
-    box-shadow: var(--shadow-sm);
-    transition: all 0.2s ease;
-}}
-
-[data-testid="stVerticalBlockBorderWrapper"]:hover {{
-    border-color: var(--accent) !important;
-    box-shadow: var(--shadow);
-}}
-
-[data-testid="stAlert"] {{
-    border-radius: 14px;
-    border: none;
-}}
-
-.stProgress > div > div > div > div {{
-    background: linear-gradient(90deg, #FB923C, #F97316);
-}}
-
-hr {{
-    border-color: var(--border);
-    opacity: 0.6;
-}}
-
-::-webkit-scrollbar {{
-    width: 8px;
-    height: 8px;
-}}
-::-webkit-scrollbar-track {{
-    background: transparent;
-}}
-::-webkit-scrollbar-thumb {{
-    background: var(--border);
-    border-radius: 8px;
-}}
-::-webkit-scrollbar-thumb:hover {{
-    background: var(--accent);
-}}
-
-.core-hero {{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 28px 32px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 24px;
-    box-shadow: var(--shadow);
-    margin-bottom: 24px;
-    position: relative;
-    overflow: hidden;
-}}
-
-.core-hero::after {{
-    content: "";
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 300px;
-    height: 100%;
-    background: radial-gradient(circle at right, rgba(249,115,22,0.12), transparent 70%);
-    pointer-events: none;
-}}
-
-.core-hero-left {{
-    display: flex;
-    align-items: center;
-    gap: 18px;
-    z-index: 1;
-}}
-
-.core-title {{
-    font-size: 42px;
-    font-weight: 900;
-    letter-spacing: -2px;
-    line-height: 1;
-    color: var(--text);
-}}
-
-.core-title .orange {{
-    color: var(--accent);
-}}
-
-.core-subtitle {{
-    color: var(--muted);
-    font-size: 11px;
-    letter-spacing: 4px;
-    font-weight: 600;
-    margin-top: 6px;
-}}
-
-.core-pill {{
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 14px;
-    background: var(--accent-soft);
-    border: 1px solid rgba(249,115,22,0.25);
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--accent);
-    z-index: 1;
-}}
-
-.core-pill .dot {{
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--success);
-    box-shadow: 0 0 8px var(--success);
-    animation: pulse 2s infinite;
-}}
-
-@keyframes pulse {{
-    0%, 100% {{ opacity: 1; }}
-    50% {{ opacity: 0.5; }}
-}}
-
-.section-title {{
-    font-size: 22px;
-    font-weight: 800;
-    letter-spacing: -0.5px;
-    color: var(--text);
-    margin-bottom: 4px;
-}}
-
-.section-desc {{
-    color: var(--muted);
-    font-size: 14px;
-    margin-bottom: 20px;
-}}
-
-.chat-row {{
-    display: flex;
-    gap: 12px;
-    margin-bottom: 16px;
-    animation: fadeIn 0.3s ease;
-}}
-
-@keyframes fadeIn {{
-    from {{ opacity: 0; transform: translateY(6px); }}
-    to {{ opacity: 1; transform: translateY(0); }}
-}}
-
-.chat-row.user {{
-    flex-direction: row-reverse;
-}}
-
-.chat-avatar {{
-    width: 36px;
-    height: 36px;
-    border-radius: 12px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 16px;
-    flex-shrink: 0;
-    font-weight: 700;
-}}
-
-.chat-avatar.user {{
-    background: var(--card-soft);
-    border: 1px solid var(--border);
-    color: var(--text);
-}}
-
-.chat-avatar.assistant {{
-    background: linear-gradient(135deg, #FB923C, #F97316);
-    color: white;
-    box-shadow: 0 4px 12px rgba(249,115,22,0.35);
-}}
-
-.chat-bubble {{
-    max-width: 75%;
-    padding: 14px 18px;
-    border-radius: 16px;
-    font-size: 14.5px;
-    line-height: 1.6;
-    box-shadow: var(--shadow-sm);
-}}
-
-.chat-bubble.user {{
-    background: linear-gradient(135deg, #FB923C, #F97316);
-    color: white;
-    border-bottom-right-radius: 4px;
-}}
-
-.chat-bubble.assistant {{
-    background: var(--card);
-    border: 1px solid var(--border);
-    color: var(--text);
-    border-bottom-left-radius: 4px;
-}}
-
-.empty-state {{
-    text-align: center;
-    padding: 60px 20px;
-    background: var(--card);
-    border: 1px dashed var(--border);
-    border-radius: 20px;
-    margin-top: 20px;
-}}
-
-.empty-state .icon {{
-    font-size: 48px;
-    margin-bottom: 12px;
-    opacity: 0.9;
-}}
-
-.empty-state .title {{
-    font-size: 18px;
-    font-weight: 700;
-    color: var(--text);
-    margin-bottom: 6px;
-}}
-
-.empty-state .subtitle {{
-    font-size: 14px;
-    color: var(--muted);
-}}
-
-.report-field {{
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 20px;
-    margin-bottom: 14px;
-    box-shadow: var(--shadow-sm);
-    transition: all 0.2s ease;
-}}
-
-.report-field:hover {{
-    border-color: var(--accent);
-    box-shadow: var(--shadow);
-}}
-
-.report-field-header {{
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 12px;
-}}
-
-.report-field-name {{
-    font-size: 15px;
-    font-weight: 700;
-    color: var(--text);
-}}
-
-.status-badge {{
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-}}
-
-.status-badge.verified {{
-    background: rgba(34,197,94,0.12);
-    color: {success};
-    border: 1px solid rgba(34,197,94,0.3);
-}}
-
-.status-badge.mismatch {{
-    background: rgba(239,68,68,0.12);
-    color: {danger};
-    border: 1px solid rgba(239,68,68,0.3);
-}}
-
-.status-badge.na {{
-    background: rgba(245,158,11,0.12);
-    color: {warning};
-    border: 1px solid rgba(245,158,11,0.3);
-}}
-
-.report-explanation {{
-    color: var(--muted);
-    font-size: 13px;
-    margin-bottom: 12px;
-}}
-
-.value-chip {{
-    display: inline-block;
-    padding: 8px 14px;
-    background: var(--card-soft);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    font-size: 13px;
-    margin: 4px 6px 4px 0;
-    color: var(--text);
-}}
-
-.value-chip .doc-name {{
-    color: var(--muted);
-    font-weight: 600;
-    margin-right: 6px;
-    font-size: 11.5px;
-}}
-
-.nav-item {{
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 12px 14px;
-    border-radius: 12px;
-    margin-bottom: 6px;
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-dim);
-    transition: all 0.2s ease;
-    cursor: pointer;
-}}
-
-.nav-item:hover {{
-    background: var(--accent-soft);
-    color: var(--accent);
-}}
-
-.nav-item.active {{
-    background: linear-gradient(135deg, rgba(251,146,60,0.15), rgba(249,115,22,0.08));
-    color: var(--accent);
-    border: 1px solid rgba(249,115,22,0.25);
-}}
-
-.core-footer {{
-    text-align: center;
-    padding: 28px 20px;
-    margin-top: 40px;
-    border-top: 1px solid var(--border);
-}}
-
-.core-footer .brand {{
-    font-weight: 800;
-    color: var(--accent);
-    font-size: 13px;
-    letter-spacing: 0.5px;
-}}
-
-.core-footer .tagline {{
-    color: var(--muted);
-    font-size: 12px;
-    margin-top: 4px;
-}}
-
-#MainMenu, footer, header {{
-    visibility: hidden;
-}}
-
-</style>
-"""
-
-render_html(STYLE_CSS)
-
-
-# =====================================================
-# 7. HEADER
-# =====================================================
-
-header_col1, header_col2 = st.columns([5, 1])
-
-with header_col1:
-    hero_html = (
-        '<div class="core-hero">'
-        '<div class="core-hero-left">'
-        f'{CORE_LOGO}'
-        '<div>'
-        '<div class="core-title">C<span class="orange">O</span>RE</div>'
-        '<div class="core-subtitle">INTELLIGENT DOCUMENT AI</div>'
-        '</div>'
-        '</div>'
-        '<div class="core-pill"><span class="dot"></span>SYSTEM ONLINE</div>'
-        '</div>'
+        secret_key = ""
+
+    return (
+        secret_key
+        or os.getenv("GROQ_API_KEY", "")
+        or st.session_state.get("manual_api_key", "")
     )
-    render_html(hero_html)
-
-with header_col2:
-    render_html("<div style='height: 28px;'></div>")
-    if st.button(
-        "☀️  Light" if dark else "🌙  Dark",
-        use_container_width=True,
-        key="theme_toggle"
-    ):
-        st.session_state.theme = "Light" if dark else "Dark"
-        st.rerun()
 
 
-# =====================================================
-# 8. MODEL LOADING
-# =====================================================
+def get_groq_client():
 
-@st.cache_resource
-def load_embedding_model():
-    return SentenceTransformer("all-MiniLM-L6-v2")
+    key = get_api_key()
 
+    if not key:
+        raise ValueError(
+            "Groq API key is missing. Add GROQ_API_KEY "
+            "in Streamlit Secrets or enter it in the sidebar."
+        )
 
-# =====================================================
-# 9. DOCUMENT EXTRACTION
-# =====================================================
-
-def extract_text(uploaded_file):
-    name = uploaded_file.name.lower()
-    try:
-        if name.endswith(".pdf"):
-            pdf = fitz.open(stream=uploaded_file.getvalue(), filetype="pdf")
-            text = "\n".join(page.get_text() for page in pdf)
-            pdf.close()
-            return text
-
-        elif name.endswith(".docx"):
-            if Document is None:
-                return ""
-            doc = Document(uploaded_file)
-            return "\n".join(paragraph.text for paragraph in doc.paragraphs)
-
-        elif name.endswith(".txt"):
-            return uploaded_file.getvalue().decode("utf-8", errors="ignore")
-
-    except Exception as e:
-        st.error(f"Extraction error: {e}")
-
-    return ""
+    return Groq(
+        api_key=key,
+        timeout=60.0,
+        max_retries=2,
+    )
 
 
-# =====================================================
-# 10. TEXT CHUNKING
-# =====================================================
+def ask_groq(
+    prompt,
+    system_prompt="You are CORE, a precise and helpful document AI assistant."
+):
 
-def split_text(text, chunk_size=800, overlap=150):
+    client = get_groq_client()
+
+    response = client.chat.completions.create(
+        model=MODEL_ID,
+        messages=[
+            {
+                "role": "system",
+                "content": system_prompt,
+            },
+            {
+                "role": "user",
+                "content": prompt,
+            },
+        ],
+        temperature=0.2,
+        max_completion_tokens=3000,
+    )
+
+    answer = response.choices[0].message.content
+
+    if not answer:
+        raise RuntimeError(
+            "The AI returned an empty response. Please try again."
+        )
+
+    return answer.strip()
+
+
+def friendly_error(error):
+
+    message = str(error)
+    lower = message.lower()
+
+    if "401" in lower or "invalid_api_key" in lower:
+        return (
+            "Groq rejected the API key. Check your "
+            "GROQ_API_KEY secret."
+        )
+
+    if "403" in lower or "permission" in lower:
+        return (
+            "This API key does not have permission "
+            "to use the selected Groq model."
+        )
+
+    if "404" in lower or "model_not_found" in lower:
+        return (
+            f"Groq could not find model {MODEL_ID} "
+            "for this API key. Check the active model list "
+            "in your Groq account."
+        )
+
+    if "429" in lower or "rate_limit" in lower:
+        return (
+            "Groq rate limit reached. Wait a little "
+            "and try again."
+        )
+
+    if "timeout" in lower:
+        return "The AI request timed out. Please try again."
+
+    return f"CORE could not complete the request: {message}"
+
+
+# =========================================================
+# DOCUMENT EXTRACTION
+# =========================================================
+
+def extract_document(uploaded_file):
+
+    name = uploaded_file.name
+    data = uploaded_file.getvalue()
+    suffix = name.lower().rsplit(".", 1)[-1]
+
+    if suffix == "pdf":
+
+        pdf = fitz.open(
+            stream=data,
+            filetype="pdf"
+        )
+
+        pages = [
+            page.get_text("text")
+            for page in pdf
+        ]
+
+        page_count = len(pdf)
+        pdf.close()
+
+        text = "\n".join(pages)
+
+    elif suffix == "docx":
+
+        if Document is None:
+            raise RuntimeError(
+                "python-docx is not installed."
+            )
+
+        doc = Document(uploaded_file)
+
+        text = "\n".join(
+            paragraph.text
+            for paragraph in doc.paragraphs
+        )
+
+        page_count = None
+
+    elif suffix == "txt":
+
+        text = data.decode(
+            "utf-8",
+            errors="ignore"
+        )
+
+        page_count = None
+
+    else:
+
+        raise ValueError(
+            "Unsupported file type. Upload PDF, DOCX or TXT."
+        )
+
+    text = re.sub(
+        r"\n{3,}",
+        "\n\n",
+        text
+    ).strip()
+
+    if not text:
+        raise ValueError(
+            f"No selectable text was found in {name}. "
+            "Scanned PDFs need OCR before analysis."
+        )
+
+    return {
+        "name": name,
+        "text": text,
+        "hash": hashlib.sha256(data).hexdigest(),
+        "pages": page_count,
+        "characters": len(text),
+    }
+
+
+def chunk_text(
+    text,
+    chunk_size=1100,
+    overlap=160
+):
+
     words = text.split()
     chunks = []
     start = 0
+
     while start < len(words):
-        chunk = words[start:start + chunk_size]
-        chunks.append(" ".join(chunk))
+
+        part = words[start:start + chunk_size]
+
+        if part:
+            chunks.append(" ".join(part))
+
         start += chunk_size - overlap
+
     return chunks
 
 
-# =====================================================
-# 11. SEMANTIC SEARCH
-# =====================================================
+# =========================================================
+# SEMANTIC SEARCH
+# =========================================================
 
-def semantic_search(query, chunks, model):
-    if not chunks:
-        return []
+@st.cache_resource(show_spinner=False)
+def load_embedding_model():
 
-    embeddings = model.encode(chunks, normalize_embeddings=True)
-    query_embedding = model.encode([query], normalize_embeddings=True)[0]
-    scores = np.dot(embeddings, query_embedding)
-    indices = np.argsort(scores)[::-1][:4]
+    if SentenceTransformer is None:
+        return None
 
-    return [chunks[i] for i in indices if scores[i] > 0.15]
-
-
-# =====================================================
-# 12. GROQ RESPONSE
-# =====================================================
-
-def ask_groq(prompt, system_prompt=None):
-    client = get_client()
-    if not client:
-        return "GROQ_API_KEY is missing. Configure your API key."
-
-    try:
-        response = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
-            messages=[
-                {
-                    "role": "system",
-                    "content": system_prompt or
-                    "You are CORE, an intelligent document assistant."
-                },
-                {"role": "user", "content": prompt}
-            ],
-            temperature=0.2
-        )
-        return response.choices[0].message.content
-
-    except Exception as e:
-        return f"AI Error: {str(e)}"
-
-
-# =====================================================
-# 13. SIDEBAR
-# =====================================================
-
-with st.sidebar:
-    sidebar_brand = (
-        '<div style="padding: 8px 4px 20px 4px;">'
-        '<div style="display:flex;align-items:center;gap:12px;">'
-        '<div style="width:44px;height:44px;border-radius:14px;'
-        'background:linear-gradient(135deg,#FB923C,#EA580C);'
-        'display:flex;align-items:center;justify-content:center;'
-        'color:white;font-weight:900;font-size:18px;'
-        'box-shadow:0 6px 16px rgba(249,115,22,0.35);">C</div>'
-        '<div>'
-        f'<div style="font-weight:800;font-size:17px;color:{text};">CORE</div>'
-        f'<div style="font-size:11px;color:{muted};letter-spacing:1px;font-weight:600;">DOCUMENT AI</div>'
-        '</div>'
-        '</div>'
-        '</div>'
-    )
-    render_sidebar_html(sidebar_brand)
-
-    render_sidebar_html(
-        f'<div style="font-size:11px;font-weight:700;color:{muted};'
-        'letter-spacing:1.5px;text-transform:uppercase;padding:8px 4px;">Platform</div>'
-    )
-
-    render_sidebar_html(
-        '<div class="nav-item active"><span>📄</span> CORE ASSISTANT</div>'
-    )
-
-    render_sidebar_html(
-        '<div class="nav-item"><span>🔍</span> CORE VERIFY</div>'
-    )
-
-    render_sidebar_html("<hr style='margin: 24px 0;'>")
-
-    render_sidebar_html(
-        f'<div style="font-size:11px;font-weight:700;color:{muted};'
-        'letter-spacing:1.5px;text-transform:uppercase;padding:8px 4px;">System</div>'
-    )
-
-    render_sidebar_html(
-        '<div class="nav-item"><span>⚙️</span> Settings</div>'
-    )
-
-    render_sidebar_html(
-        '<div class="nav-item"><span>📊</span> Analytics</div>'
-    )
-
-    render_sidebar_html(
-        f'<div style="margin-top:40px;padding:14px;background:{card_soft};'
-        f'border-radius:14px;border:1px solid {border};">'
-        f'<div style="font-size:11px;color:{muted};font-weight:600;'
-        'letter-spacing:1px;text-transform:uppercase;">Version</div>'
-        f'<div style="font-size:15px;font-weight:800;color:{text};margin-top:4px;">CORE v3.0</div>'
-        f'<div style="font-size:11px;color:{muted};margin-top:6px;">'
-        'Built for intelligent document analysis.</div>'
-        '</div>'
+    return SentenceTransformer(
+        EMBEDDING_MODEL
     )
 
 
-# =====================================================
-# 14. MAIN TABS
-# =====================================================
+def lexical_retrieve(
+    query,
+    chunks,
+    top_k=4
+):
 
-assistant_tab, verify_tab = st.tabs([
-    "📄   CORE ASSISTANT",
-    "🔍   CORE VERIFY"
-])
-
-
-# =====================================================
-# 15. CORE ASSISTANT
-# =====================================================
-
-with assistant_tab:
-    render_html(
-        '<div class="section-title">CORE Assistant</div>'
-        '<div class="section-desc">'
-        'Upload your documents and ask questions using AI-powered semantic search.'
-        '</div>'
+    query_terms = set(
+        re.findall(r"\w+", query.lower())
     )
 
-    uploaded_files = st.file_uploader(
-        "Upload documents",
-        type=["pdf", "docx", "txt"],
-        accept_multiple_files=True,
-        key="assistant_upload",
-        label_visibility="collapsed"
-    )
+    scored = []
 
-    if uploaded_files:
-        all_text = []
-        for file in uploaded_files:
-            extracted = extract_text(file)
-            if extracted.strip():
-                all_text.append(extracted)
+    for chunk in chunks:
 
-        combined_text = "\n".join(all_text)
-        file_hash = hashlib.sha256(combined_text.encode()).hexdigest()
-
-        if combined_text and st.session_state.get("doc_hash") != file_hash:
-            with st.spinner("Processing documents..."):
-                chunks = split_text(combined_text)
-                st.session_state.documents = chunks
-                st.session_state.doc_hash = file_hash
-
-            st.success(f"✅ {len(uploaded_files)} document(s) processed and indexed.")
-
-    if st.session_state.documents:
-        render_html("<hr>")
-
-        for message in st.session_state.messages:
-            if message["role"] == "user":
-                render_html(
-                    '<div class="chat-row user">'
-                    '<div class="chat-avatar user">👤</div>'
-                    f'<div class="chat-bubble user">{html.escape(message["content"])}</div>'
-                    '</div>'
-                )
-            else:
-                render_html(
-                    '<div class="chat-row">'
-                    '<div class="chat-avatar assistant">C</div>'
-                    f'<div class="chat-bubble assistant">{message["content"]}</div>'
-                    '</div>'
-                )
-
-        question = st.chat_input("Ask anything about your uploaded documents...")
-
-        if question:
-            st.session_state.messages.append({
-                "role": "user",
-                "content": question
-            })
-
-            with st.spinner("CORE is thinking..."):
-                model = load_embedding_model()
-                relevant_chunks = semantic_search(
-                    question,
-                    st.session_state.documents,
-                    model
-                )
-                context = "\n\n".join(relevant_chunks)
-
-                prompt = f"""
-                DOCUMENT CONTEXT:
-
-                {context}
-
-                USER QUESTION:
-
-                {question}
-
-                Answer using the document context.
-                If the answer is unavailable, clearly say so.
-                """
-
-                answer = ask_groq(prompt)
-
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": answer
-                })
-
-            st.rerun()
-
-    else:
-        render_html(
-            '<div class="empty-state">'
-            '<div class="icon">📄</div>'
-            '<div class="title">No documents yet</div>'
-            '<div class="subtitle">'
-            'Upload a PDF, DOCX, or TXT file to begin the conversation.'
-            '</div>'
-            '</div>'
+        terms = re.findall(
+            r"\w+",
+            chunk.lower()
         )
 
+        score = sum(
+            1 for term in terms
+            if term in query_terms
+        )
 
-# =====================================================
-# 16. CORE VERIFY - EXTRACTION
-# =====================================================
+        scored.append((score, chunk))
 
-def extract_document_details(text):
-    prompt = f"""
-    Extract important identity and document information.
+    scored.sort(
+        key=lambda item: item[0],
+        reverse=True
+    )
 
-    Return ONLY valid JSON.
-
-    Extract fields such as:
-    name, date_of_birth, document_number, address,
-    phone_number, email, gender, issue_date, expiry_date
-
-    Do not invent missing information.
-    Use null for unavailable fields.
-
-    DOCUMENT:
-
-    {text[:12000]}
-
-    JSON FORMAT:
-
-    {{
-        "name": null,
-        "date_of_birth": null,
-        "document_number": null,
-        "address": null,
-        "phone_number": null,
-        "email": null,
-        "gender": null,
-        "issue_date": null,
-        "expiry_date": null
-    }}
-    """
-
-    response = ask_groq(prompt)
-
-    try:
-        cleaned = re.sub(r"```(?:json)?|```", "", response).strip()
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start == -1 or end == -1:
-            return {}
-        return json.loads(cleaned[start:end + 1])
-    except Exception:
-        return {}
-
-
-# =====================================================
-# 17. CORE VERIFY - COMPARISON
-# =====================================================
-
-def compare_documents(documents):
-    fields = [
-        "name", "date_of_birth", "document_number", "address",
-        "phone_number", "email", "gender", "issue_date", "expiry_date"
+    results = [
+        chunk
+        for score, chunk in scored[:top_k]
+        if score > 0
     ]
 
-    report = []
+    return results or chunks[:top_k]
 
-    for field in fields:
-        values = []
-        for document_name, details in documents:
-            value = details.get(field)
-            if value:
-                values.append({
-                    "document": document_name,
-                    "value": str(value).strip()
-                })
 
-        if len(values) < 2:
-            status = "No applicable"
-            explanation = "Insufficient information for comparison."
-        else:
-            unique_values = set(
-                re.sub(r"\s+", " ", item["value"].lower())
-                for item in values
+def retrieve_context(
+    query,
+    document_texts,
+    top_k=4
+):
+
+    chunks = []
+
+    for doc_name, text in document_texts.items():
+
+        for part in chunk_text(text):
+
+            chunks.append(
+                f"[Source: {doc_name}]\n{part}"
             )
-            if len(unique_values) == 1:
-                status = "Verified"
-                explanation = "Available document values match."
-            else:
-                status = "Mismatch"
-                explanation = "Different values detected. Human review required."
 
-        report.append({
-            "field": field.replace("_", " ").title(),
-            "status": status,
-            "values": values,
-            "explanation": explanation
-        })
+    if not chunks:
+        return ""
 
-    return report
+    try:
+
+        embedding_model = load_embedding_model()
+
+        if embedding_model is None:
+
+            return "\n\n---\n\n".join(
+                lexical_retrieve(
+                    query,
+                    chunks,
+                    top_k
+                )
+            )
+
+        vectors = embedding_model.encode(
+            chunks,
+            convert_to_numpy=True,
+            show_progress_bar=False
+        )
+
+        query_vector = embedding_model.encode(
+            [query],
+            convert_to_numpy=True,
+            show_progress_bar=False
+        )[0]
+
+        norms = (
+            np.linalg.norm(vectors, axis=1)
+            * np.linalg.norm(query_vector)
+        )
+
+        scores = np.divide(
+            vectors @ query_vector,
+            norms,
+            out=np.zeros(
+                len(chunks),
+                dtype=float
+            ),
+            where=norms != 0,
+        )
+
+        indices = np.argsort(scores)[::-1][:top_k]
+
+        return "\n\n---\n\n".join(
+            chunks[int(i)]
+            for i in indices
+        )
+
+    except Exception:
+
+        return "\n\n---\n\n".join(
+            lexical_retrieve(
+                query,
+                chunks,
+                top_k
+            )
+        )
 
 
-# =====================================================
-# 18. CORE VERIFY INTERFACE
-# =====================================================
+# =========================================================
+# CORE VERIFY
+# =========================================================
 
-with verify_tab:
-    render_html(
-        '<div class="section-title">CORE Verify</div>'
-        '<div class="section-desc">'
-        'Compare information across multiple documents and detect inconsistencies.'
-        '</div>'
+VERIFY_FIELDS = [
+    "full_name",
+    "date_of_birth",
+    "document_number",
+    "address",
+    "phone",
+    "email",
+    "gender",
+    "issue_date",
+    "expiry_date",
+]
+
+
+def parse_json_response(text):
+
+    cleaned = text.strip()
+
+    cleaned = re.sub(
+        r"^```(?:json)?\s*",
+        "",
+        cleaned
     )
 
-    render_html(
-        f'<div style="background:{accent_soft};border:1px solid rgba(249,115,22,0.25);'
-        'border-radius:14px;padding:14px 18px;margin-bottom:20px;'
-        'display:flex;align-items:center;gap:12px;">'
-        '<span style="font-size:20px;">💡</span>'
-        f'<span style="font-size:13.5px;color:{text_dim};">'
-        'Upload up to 9 documents. CORE extracts available details '
-        'and identifies matching or conflicting values.'
-        '</span>'
-        '</div>'
+    cleaned = re.sub(
+        r"\s*```$",
+        "",
+        cleaned
+    )
+
+    try:
+        return json.loads(cleaned)
+
+    except json.JSONDecodeError:
+
+        match = re.search(
+            r"\{.*\}",
+            cleaned,
+            flags=re.DOTALL
+        )
+
+        if not match:
+            raise ValueError(
+                "The AI did not return valid JSON. "
+                "Please run verification again."
+            )
+
+        return json.loads(match.group(0))
+
+
+def extract_document_fields(doc):
+
+    schema = {
+        field: ""
+        for field in VERIFY_FIELDS
+    }
+
+    prompt = f"""
+Read the document text and extract the requested fields.
+
+Return ONLY one valid JSON object.
+Use an empty string when a field is absent.
+Do not guess or invent missing values.
+
+Required JSON keys:
+
+{json.dumps(schema)}
+
+Document name:
+{doc['name']}
+
+Document text:
+
+{doc['text'][:18000]}
+"""
+
+    response = ask_groq(
+        prompt,
+        "You are a careful document data extraction system. Return valid JSON only."
+    )
+
+    data = parse_json_response(response)
+
+    return {
+        field: str(
+            data.get(field, "") or ""
+        ).strip()
+        for field in VERIFY_FIELDS
+    }
+
+
+def normalize_value(value):
+
+    value = str(value or "").strip().lower()
+
+    value = re.sub(
+        r"\s+",
+        " ",
+        value
+    )
+
+    value = re.sub(
+        r"[^\w@.+\-/ ]",
+        "",
+        value
+    )
+
+    return value
+
+
+def compare_documents(extracted):
+
+    if len(extracted) < 2:
+        raise ValueError(
+            "Upload at least two documents to compare."
+        )
+
+    rows = []
+
+    for field in VERIFY_FIELDS:
+
+        values = [
+            (doc_name, details.get(field, "").strip())
+            for doc_name, details in extracted.items()
+        ]
+
+        present = [
+            (name, value)
+            for name, value in values
+            if value
+        ]
+
+        if not present:
+
+            status = "No applicable"
+
+        elif len(present) != len(values):
+
+            status = "No applicable"
+
+        else:
+
+            normalized = {
+                normalize_value(value)
+                for _, value in present
+            }
+
+            status = (
+                "Verified"
+                if len(normalized) == 1
+                else "Mismatch"
+            )
+
+        rows.append({
+            "Field": field.replace("_", " ").title(),
+            "Status": status,
+            "Values": values,
+        })
+
+    return rows
+
+
+# =========================================================
+# SIDEBAR
+# =========================================================
+
+with st.sidebar:
+
+    st.markdown(
+        f"""
+        <div class="core-brand">
+            <div class="core-mark">
+                {logo_svg()}
+            </div>
+
+            <div>
+                <div class="core-wordmark">CORE</div>
+                <div class="core-subtitle">
+                    INTELLIGENT DOCUMENT AI
+                </div>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown("---")
+
+    st.markdown(
+        '<div class="eyebrow">Workspace</div>',
+        unsafe_allow_html=True
+    )
+
+    selected_theme = st.radio(
+        "Appearance",
+        ["Dark", "Light"],
+        index=(
+            0 if st.session_state.theme == "Dark"
+            else 1
+        ),
+        horizontal=True,
+        label_visibility="collapsed",
+    )
+
+    if selected_theme != st.session_state.theme:
+
+        st.session_state.theme = selected_theme
+        st.rerun()
+
+    st.markdown("---")
+
+    st.markdown(
+        '<div class="eyebrow">AI connection</div>',
+        unsafe_allow_html=True
+    )
+
+    if not get_api_key():
+
+        st.text_input(
+            "Groq API key",
+            type="password",
+            key="manual_api_key",
+            placeholder="gsk_...",
+            help=(
+                "Alternatively add GROQ_API_KEY "
+                "in Streamlit Secrets."
+            ),
+        )
+
+    else:
+
+        st.success("Groq API key detected")
+
+        st.caption(
+            "Key loaded from Streamlit Secrets or environment."
+        )
+
+    st.caption(f"Model: `{MODEL_ID}`")
+
+    st.markdown("---")
+
+    st.markdown(
+        '<div class="eyebrow">Documents</div>',
+        unsafe_allow_html=True
+    )
+
+    assistant_files = st.file_uploader(
+        "Upload files for CORE Assistant",
+        type=["pdf", "docx", "txt"],
+        accept_multiple_files=True,
+        key="assistant_uploads",
+    )
+
+    if st.button(
+        "Process assistant documents",
+        use_container_width=True,
+        type="primary"
+    ):
+
+        if not assistant_files:
+
+            st.warning(
+                "Choose at least one document first."
+            )
+
+        else:
+
+            new_docs = {}
+
+            with st.spinner(
+                "Reading your documents..."
+            ):
+
+                for file in assistant_files:
+
+                    try:
+
+                        doc = extract_document(file)
+
+                        new_docs[doc["name"]] = doc["text"]
+
+                    except Exception as exc:
+
+                        st.error(
+                            f"{file.name}: {exc}"
+                        )
+
+            if new_docs:
+
+                st.session_state.documents = new_docs
+                st.session_state.messages = []
+
+                st.success(
+                    f"{len(new_docs)} document(s) ready."
+                )
+
+    if st.session_state.documents:
+
+        st.caption(
+            f"{len(st.session_state.documents)} document(s) in assistant workspace"
+        )
+
+        for doc_name in st.session_state.documents:
+
+            st.caption("• " + doc_name)
+
+    st.markdown("---")
+
+    st.caption(
+        "CORE v3.1  •  Built for clearer document workflows"
+    )
+
+
+# =========================================================
+# MAIN HEADER
+# =========================================================
+
+st.markdown(
+    f"""
+    <div class="core-brand">
+        <div class="core-mark">
+            {logo_svg()}
+        </div>
+
+        <div>
+            <div class="core-wordmark">CORE</div>
+            <div class="core-subtitle">
+                Understand documents. Find answers.
+                Verify details.
+            </div>
+        </div>
+    </div>
+
+    <div class="hero">
+        <div class="eyebrow">
+            DOCUMENT INTELLIGENCE PLATFORM
+        </div>
+
+        <h1>Clarity at the core.</h1>
+
+        <p>
+            One workspace for document conversations,
+            information extraction and cross-document checks.
+        </p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# =========================================================
+# DASHBOARD METRICS
+# =========================================================
+
+m1, m2, m3 = st.columns(3)
+
+with m1:
+
+    st.markdown(
+        f"""
+        <div class="metric">
+            <div class="metric-label">
+                Assistant documents
+            </div>
+
+            <div class="metric-value">
+                {len(st.session_state.documents)}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with m2:
+
+    st.markdown(
+        """
+        <div class="metric">
+            <div class="metric-label">
+                AI engine
+            </div>
+
+            <div class="metric-value"
+                 style="font-size:19px">
+                Groq · GPT-OSS
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with m3:
+
+    verify_status = (
+        "Ready"
+        if st.session_state.verify_report
+        else "Awaiting files"
+    )
+
+    st.markdown(
+        f"""
+        <div class="metric">
+            <div class="metric-label">
+                CORE Verify
+            </div>
+
+            <div class="metric-value"
+                 style="font-size:19px">
+                {verify_status}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# =========================================================
+# TABS
+# =========================================================
+
+assistant_tab, verify_tab, about_tab = st.tabs(
+    [
+        "✦  CORE ASSISTANT",
+        "◎  CORE VERIFY",
+        "ABOUT CORE",
+    ]
+)
+
+
+# =========================================================
+# CORE ASSISTANT
+# =========================================================
+
+with assistant_tab:
+
+    st.markdown("### Ask your documents")
+
+    st.markdown(
+        """
+        <p class="muted">
+            Ask questions across the documents you processed
+            in the sidebar. CORE retrieves relevant passages
+            before generating an answer.
+        </p>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if not st.session_state.documents:
+
+        st.markdown(
+            """
+            <div class="panel">
+
+                <span class="status-pill">
+                    WAITING FOR DOCUMENTS
+                </span>
+
+                <h3 style="margin-top:12px">
+                    Your workspace is ready.
+                </h3>
+
+                <p class="muted">
+                    Upload one or more PDF, DOCX or TXT files
+                    in the sidebar, then select
+                    <b>Process assistant documents</b>.
+                </p>
+
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    else:
+
+        col_a, col_b = st.columns([3, 1])
+
+        with col_a:
+
+            st.caption(
+                "Documents currently available to CORE"
+            )
+
+        with col_b:
+
+            if st.button(
+                "Clear conversation",
+                use_container_width=True
+            ):
+
+                st.session_state.messages = []
+                st.rerun()
+
+        for message in st.session_state.messages:
+
+            with st.chat_message(message["role"]):
+
+                st.markdown(
+                    message["content"]
+                )
+
+        question = st.chat_input(
+            "Ask anything about your documents..."
+        )
+
+        if question:
+
+            st.session_state.messages.append(
+                {
+                    "role": "user",
+                    "content": question,
+                }
+            )
+
+            with st.chat_message("user"):
+
+                st.markdown(question)
+
+            with st.chat_message("assistant"):
+
+                with st.spinner(
+                    "CORE is reading the relevant passages..."
+                ):
+
+                    try:
+
+                        context = retrieve_context(
+                            question,
+                            st.session_state.documents,
+                            top_k=5
+                        )
+
+                        prompt = f"""
+Answer the user's question using the document context below.
+
+Rules:
+- Prioritize the supplied documents.
+- Do not invent facts.
+- If the answer is unavailable, say it was not found.
+- Mention the source document name when useful.
+- Be clear, concise and structured.
+
+DOCUMENT CONTEXT:
+
+{context}
+
+USER QUESTION:
+
+{question}
+"""
+
+                        answer = ask_groq(prompt)
+
+                        st.markdown(answer)
+
+                        st.session_state.messages.append(
+                            {
+                                "role": "assistant",
+                                "content": answer,
+                            }
+                        )
+
+                    except Exception as exc:
+
+                        st.error(
+                            friendly_error(exc)
+                        )
+
+
+# =========================================================
+# CORE VERIFY
+# =========================================================
+
+with verify_tab:
+
+    st.markdown(
+        "### Cross-document verification"
+    )
+
+    st.markdown(
+        """
+        <p class="muted">
+            Extract selected fields from multiple documents
+            and compare the values side by side.
+            CORE flags differences for human review.
+        </p>
+        """,
+        unsafe_allow_html=True,
     )
 
     verify_files = st.file_uploader(
-        "Upload documents for verification",
+        "Upload two or more documents to compare",
         type=["pdf", "docx", "txt"],
         accept_multiple_files=True,
-        key="verify_upload",
-        label_visibility="collapsed"
+        key="verify_uploads",
     )
 
-    if verify_files:
-        if len(verify_files) > 9:
-            st.error("Maximum 9 documents allowed.")
-        else:
-            chips = "".join(
-                f'<span class="value-chip">📄 {html.escape(f.name)}</span>'
-                for f in verify_files
-            )
-            render_html(
-                f'<div style="background:{card};border:1px solid {border};'
-                'border-radius:14px;padding:16px 20px;margin-bottom:16px;">'
-                f'<div style="font-size:13px;color:{muted};font-weight:600;'
-                'text-transform:uppercase;letter-spacing:1px;margin-bottom:10px;">'
-                f'Selected Documents ({len(verify_files)})'
-                '</div>'
-                f'<div>{chips}</div>'
-                '</div>'
-            )
+    verify_col1, verify_col2 = st.columns([1, 2])
 
-            if st.button("🚀  START VERIFICATION", use_container_width=True):
-                extracted_documents = []
-                progress = st.progress(0)
+    with verify_col1:
 
-                for index, file in enumerate(verify_files):
-                    with st.spinner(f"Analyzing {file.name}..."):
-                        document_text = extract_text(file)
-                        if document_text.strip():
-                            details = extract_document_details(document_text)
-                            extracted_documents.append((file.name, details))
+        run_verify = st.button(
+            "Run CORE VERIFY",
+            type="primary",
+            use_container_width=True,
+            disabled=(
+                not verify_files
+                or len(verify_files) < 2
+            ),
+        )
 
-                    progress.progress((index + 1) / len(verify_files))
+    with verify_col2:
 
-                if len(extracted_documents) < 2:
-                    st.error(
-                        "At least two readable documents are required for comparison."
+        st.caption(
+            "Supported: PDF, DOCX and TXT. "
+            "Use clear, readable documents."
+        )
+
+    if verify_files and len(verify_files) < 2:
+
+        st.info(
+            "Upload at least two documents to compare."
+        )
+
+    if run_verify:
+
+        try:
+
+            file_docs = []
+
+            with st.spinner(
+                "Extracting text from documents..."
+            ):
+
+                for file in verify_files:
+
+                    file_docs.append(
+                        extract_document(file)
                     )
-                else:
-                    report = compare_documents(extracted_documents)
-                    st.session_state.verify_report = report
-                    st.success("✅ Document comparison completed!")
 
+            extracted = {}
 
-# =====================================================
-# 19. VERIFICATION REPORT
-# =====================================================
+            progress = st.progress(
+                0,
+                text="Starting field extraction..."
+            )
 
-    if st.session_state.verify_report:
-        render_html("<hr>")
+            for index, doc in enumerate(file_docs):
 
-        render_html(
-            '<div class="section-title">Verification Report</div>'
-            '<div class="section-desc">'
-            'Detailed comparison across all uploaded documents.'
-            '</div>'
+                progress.progress(
+                    (index + 1) / len(file_docs),
+                    text=f"Analysing {doc['name']}...",
+                )
+
+                extracted[doc["name"]] = (
+                    extract_document_fields(doc)
+                )
+
+            progress.empty()
+
+            comparison = compare_documents(
+                extracted
+            )
+
+            report = {
+                "documents": list(extracted.keys()),
+                "extracted_fields": extracted,
+                "comparison": comparison,
+                "disclaimer": (
+                    "CORE identifies text-level consistency "
+                    "differences only. It does not authenticate "
+                    "documents or establish identity. "
+                    "A qualified person must review the originals."
+                ),
+            }
+
+            st.session_state.verify_report = report
+
+            st.success(
+                "Verification analysis completed."
+            )
+
+        except Exception as exc:
+
+            st.error(
+                friendly_error(exc)
+            )
+
+    report = st.session_state.verify_report
+
+    if report:
+
+        st.markdown("---")
+
+        st.markdown(
+            "#### Verification summary"
         )
 
-        report = st.session_state.verify_report
-
-        verified = sum(1 for item in report if item["status"] == "Verified")
-        mismatches = sum(1 for item in report if item["status"] == "Mismatch")
-        not_applicable = sum(1 for item in report if item["status"] == "No applicable")
-
-        c1, c2, c3 = st.columns(3)
-        c1.metric("✅ Verified", verified)
-        c2.metric("⚠️ Mismatch", mismatches)
-        c3.metric("— No Applicable", not_applicable)
-
-        render_html("<div style='height: 20px;'></div>")
-
-        for item in report:
-            status_class = (
-                "verified" if item["status"] == "Verified"
-                else "mismatch" if item["status"] == "Mismatch"
-                else "na"
-            )
-            status_icon = (
-                "✓" if item["status"] == "Verified"
-                else "✕" if item["status"] == "Mismatch"
-                else "—"
-            )
-
-            values_html = "".join(
-                f'<span class="value-chip">'
-                f'<span class="doc-name">📄 {html.escape(v["document"])}</span>'
-                f'{html.escape(v["value"])}'
-                f'</span>'
-                for v in item["values"]
-            ) or f'<span style="color:{muted};font-size:13px;">No values available</span>'
-
-            render_html(
-                '<div class="report-field">'
-                '<div class="report-field-header">'
-                f'<div class="report-field-name">{html.escape(item["field"])}</div>'
-                f'<div class="status-badge {status_class}">{status_icon} {item["status"]}</div>'
-                '</div>'
-                f'<div class="report-explanation">{html.escape(item["explanation"])}</div>'
-                f'<div>{values_html}</div>'
-                '</div>'
-            )
-
-        render_html("<div style='height: 20px;'></div>")
-
-        render_html(
-            '<div style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.3);'
-            'border-radius:16px;padding:20px 24px;">'
-            '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">'
-            '<span style="font-size:18px;">⚠️</span>'
-            f'<span style="font-weight:800;color:{warning};font-size:14px;'
-            'letter-spacing:0.5px;text-transform:uppercase;">'
-            'Human Review Required'
-            '</span>'
-            '</div>'
-            f'<div style="color:{text_dim};font-size:13.5px;line-height:1.6;">'
-            'CORE identifies differences in extracted document information. '
-            'A matching result does not establish document authenticity, identity, '
-            'or legal validity. OCR errors and extraction mistakes are possible. '
-            'All important decisions require human review.'
-            '</div>'
-            '</div>'
+        verified = sum(
+            1 for row in report["comparison"]
+            if row["Status"] == "Verified"
         )
 
-        render_html("<div style='height: 16px;'></div>")
+        mismatch = sum(
+            1 for row in report["comparison"]
+            if row["Status"] == "Mismatch"
+        )
 
-        report_json = json.dumps(report, indent=4)
+        not_applicable = sum(
+            1 for row in report["comparison"]
+            if row["Status"] == "No applicable"
+        )
+
+        a, b, c = st.columns(3)
+
+        with a:
+
+            st.markdown(
+                f"""
+                <div class="metric">
+                    <div class="metric-label">
+                        Verified
+                    </div>
+
+                    <div class="metric-value"
+                         style="color:{C['success']}">
+                        {verified}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        with b:
+
+            st.markdown(
+                f"""
+                <div class="metric">
+                    <div class="metric-label">
+                        Mismatch
+                    </div>
+
+                    <div class="metric-value"
+                         style="color:{C['danger']}">
+                        {mismatch}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        with c:
+
+            st.markdown(
+                f"""
+                <div class="metric">
+                    <div class="metric-label">
+                        No applicable
+                    </div>
+
+                    <div class="metric-value">
+                        {not_applicable}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        for row in report["comparison"]:
+
+            status = row["Status"]
+
+            if status == "Verified":
+
+                color = C["success"]
+
+            elif status == "Mismatch":
+
+                color = C["danger"]
+
+            else:
+
+                color = C["muted"]
+
+            with st.expander(
+                f"{row['Field']}  ·  {status}",
+                expanded=(status == "Mismatch")
+            ):
+
+                st.markdown(
+                    f"""
+                    <span style="color:{color};
+                                 font-weight:800">
+                        {html.escape(status.upper())}
+                    </span>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+                for doc_name, value in row["Values"]:
+
+                    st.write(
+                        f"**{doc_name}:** "
+                        f"{value if value else 'Not found'}"
+                    )
+
+        st.warning(
+            report["disclaimer"]
+        )
+
+        report_json = json.dumps(
+            report,
+            indent=2,
+            ensure_ascii=False
+        )
 
         st.download_button(
-            "⬇️  Download Verification Report",
+            "Download verification report (JSON)",
             data=report_json,
-            file_name="CORE_Verification_Report.json",
+            file_name="core_verification_report.json",
             mime="application/json",
-            use_container_width=True
+            use_container_width=True,
         )
 
 
-# =====================================================
-# 20. FOOTER
-# =====================================================
+# =========================================================
+# ABOUT CORE
+# =========================================================
 
-render_html(
-    '<div class="core-footer">'
-    '<div class="brand">CORE v3.0</div>'
-    '<div class="tagline">Intelligent Document Analysis Platform</div>'
-    '<div class="tagline" style="margin-top:6px;opacity:0.7;">'
-    'Designed to make document intelligence simpler.'
-    '</div>'
-    '</div>'
+with about_tab:
+
+    st.markdown(
+        "### Built around your documents."
+    )
+
+    left, right = st.columns(2)
+
+    with left:
+
+        st.markdown(
+            """
+            <div class="panel">
+
+                <div class="eyebrow">
+                    01 / ASSISTANT
+                </div>
+
+                <h3>CORE Assistant</h3>
+
+                <p class="muted">
+                    Retrieval-augmented question answering.
+                    CORE searches relevant document passages
+                    and uses AI to form an answer grounded
+                    in those passages.
+                </p>
+
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    with right:
+
+        st.markdown(
+            """
+            <div class="panel">
+
+                <div class="eyebrow">
+                    02 / VERIFICATION
+                </div>
+
+                <h3>CORE Verify</h3>
+
+                <p class="muted">
+                    Extracts selected fields from multiple
+                    files, compares the extracted values
+                    and highlights possible inconsistencies
+                    for review.
+                </p>
+
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    st.info(
+        "Important: CORE is an assistance tool. "
+        "Text extraction and matching can make mistakes. "
+        "It does not determine whether a document is genuine. "
+        "Results should always be reviewed by a person "
+        "against the original documents."
+    )
+
+
+# =========================================================
+# FOOTER
+# =========================================================
+
+st.markdown("---")
+
+st.markdown(
+    f"""
+    <p style="
+        text-align:center;
+        color:{C['muted']};
+        font-size:12px
+    ">
+        CORE  •  Intelligent Document AI  •
+        Powered by Streamlit, Groq and semantic retrieval
+    </p>
+    """,
+    unsafe_allow_html=True,
 )
