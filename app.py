@@ -4,7 +4,10 @@ import hashlib
 import json
 import os
 import re
+import io
+import base64
 import html
+import time
 import numpy as np
 from groq import Groq
 
@@ -17,6 +20,16 @@ try:
     from sentence_transformers import SentenceTransformer
 except ImportError:
     SentenceTransformer = None
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+try:
+    import pytesseract
+except ImportError:
+    pytesseract = None
 
 
 # =========================================================
@@ -31,6 +44,7 @@ st.set_page_config(
 )
 
 MODEL_ID = "openai/gpt-oss-120b"
+VISION_MODEL_ID = "meta-llama/llama-4-scout-17b-16e-instruct"
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 DEFAULTS = {
@@ -39,6 +53,8 @@ DEFAULTS = {
     "documents": {},
     "verify_report": None,
     "manual_api_key": "",
+    "last_action": "",
+    "toast_message": "",
 }
 
 for key, value in DEFAULTS.items():
@@ -48,11 +64,10 @@ for key, value in DEFAULTS.items():
 
 # =========================================================
 # SAFE HTML RENDERING HELPER
-# (Prevents Markdown from turning indented HTML into code blocks)
 # =========================================================
 
 def render_html(markup: str):
-    """Render raw HTML safely without Markdown code-block artifacts."""
+    """Render raw HTML without Markdown turning indentation into code blocks."""
     if hasattr(st, "html"):
         st.html(markup)
     else:
@@ -89,6 +104,7 @@ if DARK:
         "soft": "#2A211B",
         "success": "#39C98A",
         "danger": "#FF6868",
+        "warning": "#F5A524",
     }
 else:
     C = {
@@ -104,6 +120,7 @@ else:
         "soft": "#FFF0E5",
         "success": "#16885B",
         "danger": "#D94848",
+        "warning": "#B7791F",
     }
 
 
@@ -120,6 +137,9 @@ STYLE_CSS = f"""
     --core-line: {C['line']};
     --core-accent: {C['accent']};
     --core-soft: {C['soft']};
+    --core-success: {C['success']};
+    --core-danger: {C['danger']};
+    --core-warning: {C['warning']};
 }}
 
 html, body, [data-testid="stAppViewContainer"] {{
@@ -152,6 +172,8 @@ p, label, li {{
     color: var(--core-text);
 }}
 
+/* ---------- BRAND / HERO ---------- */
+
 .core-brand {{
     display: flex;
     align-items: center;
@@ -169,6 +191,13 @@ p, label, li {{
     justify-content: center;
     box-shadow: 0 8px 26px rgba(242,106,19,.23);
     flex-shrink: 0;
+    transition: transform .35s cubic-bezier(.22,1,.36,1),
+                box-shadow .35s ease;
+}}
+
+.core-mark:hover {{
+    transform: translateY(-2px) rotate(-3deg) scale(1.04);
+    box-shadow: 0 14px 34px rgba(242,106,19,.35);
 }}
 
 .core-wordmark {{
@@ -200,6 +229,21 @@ p, label, li {{
     border-radius: 24px;
     padding: 26px 28px;
     margin: 16px 0 22px 0;
+    position: relative;
+    overflow: hidden;
+    animation: fadeSlideUp .6s cubic-bezier(.22,1,.36,1) both;
+}}
+
+.hero::after {{
+    content: "";
+    position: absolute;
+    top: 0;
+    right: -40%;
+    width: 60%;
+    height: 100%;
+    background: radial-gradient(circle at right,
+        rgba(255,122,26,.14), transparent 65%);
+    pointer-events: none;
 }}
 
 .hero h1 {{
@@ -213,12 +257,23 @@ p, label, li {{
     font-size: 14px;
 }}
 
+/* ---------- CARDS / METRICS ---------- */
+
 .metric {{
     background: var(--core-panel);
     border: 1px solid var(--core-line);
     border-radius: 17px;
     padding: 16px 18px;
     min-height: 88px;
+    transition: transform .25s cubic-bezier(.22,1,.36,1),
+                border-color .25s ease,
+                box-shadow .25s ease;
+}}
+
+.metric:hover {{
+    transform: translateY(-2px);
+    border-color: var(--core-accent);
+    box-shadow: 0 10px 26px rgba(255,122,26,.14);
 }}
 
 .metric-label {{
@@ -243,15 +298,20 @@ p, label, li {{
     border-radius: 18px;
     padding: 18px 20px;
     margin: 10px 0;
+    animation: fadeSlideUp .5s cubic-bezier(.22,1,.36,1) both;
 }}
 
 .muted {{
     color: var(--core-muted) !important;
 }}
 
+/* ---------- ANIMATED STATUS PILL ---------- */
+
 .status-pill {{
-    display: inline-block;
-    padding: 5px 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
     border-radius: 99px;
     background: var(--core-soft);
     color: var(--core-accent);
@@ -260,25 +320,117 @@ p, label, li {{
     letter-spacing: .5px;
 }}
 
+.status-pill .pulse-dot {{
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--core-accent);
+    box-shadow: 0 0 0 0 rgba(255,122,26,.5);
+    animation: pulseRing 1.8s infinite;
+}}
+
+@keyframes pulseRing {{
+    0% {{ box-shadow: 0 0 0 0 rgba(255,122,26,.55); }}
+    70% {{ box-shadow: 0 0 0 9px rgba(255,122,26,0); }}
+    100% {{ box-shadow: 0 0 0 0 rgba(255,122,26,0); }}
+}}
+
+/* ---------- BUTTON ANIMATIONS ---------- */
+
 div.stButton > button,
 div.stDownloadButton > button {{
+    position: relative;
+    overflow: hidden;
     border-radius: 11px;
     border: 1px solid var(--core-line);
     font-weight: 700;
     min-height: 42px;
-}}
-
-div.stButton > button[kind="primary"] {{
-    background: var(--core-accent);
-    color: #fff;
-    border: 0;
+    transition: transform .18s cubic-bezier(.22,1,.36,1),
+                box-shadow .22s ease,
+                border-color .2s ease,
+                background .25s ease;
 }}
 
 div.stButton > button:hover,
 div.stDownloadButton > button:hover {{
+    transform: translateY(-2px);
     border-color: var(--core-accent);
     color: var(--core-accent);
 }}
+
+div.stButton > button:active,
+div.stDownloadButton > button:active {{
+    transform: translateY(0) scale(.985);
+    transition: transform .06s ease;
+}}
+
+/* Primary button: shimmer sweep + glow */
+div.stButton > button[kind="primary"] {{
+    background: linear-gradient(
+        135deg,
+        var(--core-accent),
+        {C['accent2']}
+    );
+    color: #fff;
+    border: 0;
+    box-shadow: 0 4px 18px rgba(242,106,19,.28);
+}}
+
+div.stButton > button[kind="primary"]:hover {{
+    color: #fff;
+    box-shadow: 0 10px 28px rgba(242,106,19,.42);
+}}
+
+div.stButton > button[kind="primary"]::before {{
+    content: "";
+    position: absolute;
+    top: 0;
+    left: -120%;
+    width: 80%;
+    height: 100%;
+    background: linear-gradient(
+        100deg,
+        transparent 0%,
+        rgba(255,255,255,.35) 50%,
+        transparent 100%
+    );
+    transform: skewX(-20deg);
+    animation: shimmerSweep 3.6s ease-in-out infinite;
+    pointer-events: none;
+}}
+
+@keyframes shimmerSweep {{
+    0% {{ left: -120%; }}
+    55% {{ left: 130%; }}
+    100% {{ left: 130%; }}
+}}
+
+/* Click ripple on all buttons */
+div.stButton > button::after,
+div.stDownloadButton > button::after {{
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: radial-gradient(
+        circle at center,
+        rgba(255,255,255,.35) 0%,
+        transparent 55%
+    );
+    opacity: 0;
+    transform: scale(.4);
+    transition: opacity .35s ease, transform .45s ease;
+    pointer-events: none;
+}}
+
+div.stButton > button:active::after,
+div.stDownloadButton > button:active::after {{
+    opacity: 1;
+    transform: scale(1.25);
+    transition: opacity .05s ease, transform .35s ease;
+}}
+
+/* ---------- INPUTS / UPLOADER / TABS ---------- */
 
 [data-testid="stTextInput"] input,
 [data-testid="stTextArea"] textarea {{
@@ -286,25 +438,111 @@ div.stDownloadButton > button:hover {{
     color: var(--core-text);
     border: 1px solid var(--core-line);
     border-radius: 10px;
+    transition: border-color .2s ease, box-shadow .2s ease;
+}}
+
+[data-testid="stTextInput"] input:focus,
+[data-testid="stTextArea"] textarea:focus {{
+    border-color: var(--core-accent);
+    box-shadow: 0 0 0 3px rgba(255,122,26,.16);
 }}
 
 [data-testid="stFileUploader"] section {{
     background: var(--core-panel2);
     border: 1px dashed var(--core-line);
     border-radius: 14px;
+    transition: border-color .25s ease, background .25s ease;
+}}
+
+[data-testid="stFileUploader"] section:hover {{
+    border-color: var(--core-accent);
 }}
 
 [data-testid="stTabs"] button {{
     font-weight: 700;
+    transition: color .2s ease;
 }}
 
 [data-testid="stAlert"] {{
     border-radius: 12px;
+    animation: fadeSlideUp .35s cubic-bezier(.22,1,.36,1) both;
 }}
 
 .stChatMessage {{
     border: 1px solid var(--core-line);
     border-radius: 14px;
+    animation: fadeSlideUp .35s cubic-bezier(.22,1,.36,1) both;
+}}
+
+/* Expanders in Verify report */
+[data-testid="stExpander"] {{
+    border: 1px solid var(--core-line);
+    border-radius: 12px;
+    margin-bottom: 8px;
+    transition: border-color .25s ease, box-shadow .25s ease,
+                transform .2s cubic-bezier(.22,1,.36,1);
+    animation: fadeSlideUp .35s cubic-bezier(.22,1,.36,1) both;
+}}
+
+[data-testid="stExpander"]:hover {{
+    border-color: var(--core-accent);
+    box-shadow: 0 6px 20px rgba(255,122,26,.12);
+    transform: translateY(-1px);
+}}
+
+/* Spinner pulse */
+[data-testid="stSpinner"] > div {{
+    animation: spinnerPulse 1.6s ease-in-out infinite;
+}}
+
+@keyframes spinnerPulse {{
+    0%, 100% {{ opacity: .75; transform: scale(.98); }}
+    50% {{ opacity: 1; transform: scale(1.02); }}
+}}
+
+/* Generic reveal animation */
+@keyframes fadeSlideUp {{
+    from {{ opacity: 0; transform: translateY(10px); }}
+    to   {{ opacity: 1; transform: translateY(0); }}
+}}
+
+.animate-in {{
+    animation: fadeSlideUp .45s cubic-bezier(.22,1,.36,1) both;
+}}
+
+/* Progress bar smooth width transition */
+.stProgress > div > div > div > div {{
+    transition: width .45s cubic-bezier(.22,1,.36,1);
+    background: linear-gradient(90deg,
+        var(--core-accent), {C['accent2']});
+}}
+
+/* Toast */
+.core-toast {{
+    position: fixed;
+    bottom: 26px;
+    right: 26px;
+    z-index: 9999;
+    padding: 12px 18px;
+    border-radius: 12px;
+    background: var(--core-panel);
+    border: 1px solid var(--core-accent);
+    color: var(--core-text);
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: 0 12px 32px rgba(0,0,0,.35);
+    animation: toastIn .4s cubic-bezier(.22,1,.36,1) both,
+               toastOut .4s ease 3.2s both;
+}}
+
+@keyframes toastIn {{
+    from {{ opacity: 0; transform: translateY(14px) scale(.96); }}
+    to   {{ opacity: 1; transform: translateY(0) scale(1); }}
+}}
+
+@keyframes toastOut {{
+    from {{ opacity: 1; transform: translateY(0) scale(1); }}
+    to   {{ opacity: 0; transform: translateY(10px) scale(.98); }}
 }}
 
 hr {{
@@ -313,6 +551,15 @@ hr {{
 
 footer {{
     visibility: hidden;
+}}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {{
+    *, *::before, *::after {{
+        animation-duration: .001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .001ms !important;
+    }}
 }}
 </style>
 """
@@ -363,7 +610,7 @@ def get_groq_client():
 
     return Groq(
         api_key=key,
-        timeout=60.0,
+        timeout=90.0,
         max_retries=2,
     )
 
@@ -391,6 +638,38 @@ def ask_groq(
     return answer.strip()
 
 
+def ask_groq_vision(image_bytes: bytes, mime_type: str, prompt: str):
+    """Send an image to Groq's vision model and return extracted text."""
+    client = get_groq_client()
+
+    b64 = base64.b64encode(image_bytes).decode("utf-8")
+    data_url = f"data:{mime_type};base64,{b64}"
+
+    response = client.chat.completions.create(
+        model=VISION_MODEL_ID,
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": data_url},
+                    },
+                ],
+            }
+        ],
+        temperature=0.0,
+        max_completion_tokens=3000,
+    )
+
+    answer = response.choices[0].message.content
+    if not answer:
+        raise RuntimeError("Vision model returned an empty response.")
+
+    return answer.strip()
+
+
 def friendly_error(error):
     message = str(error)
     lower = message.lower()
@@ -403,8 +682,8 @@ def friendly_error(error):
 
     if "404" in lower or "model_not_found" in lower:
         return (
-            f"Groq could not find model {MODEL_ID} for this API key. "
-            "Check the active model list in your Groq account."
+            f"Groq could not find model {MODEL_ID} or {VISION_MODEL_ID} "
+            "for this API key. Check the active model list in your Groq account."
         )
 
     if "429" in lower or "rate_limit" in lower:
@@ -417,50 +696,156 @@ def friendly_error(error):
 
 
 # =========================================================
-# DOCUMENT EXTRACTION
+# OCR + DOCUMENT EXTRACTION
 # =========================================================
 
-def extract_document(uploaded_file):
-    name = uploaded_file.name
+OCR_PROMPT = (
+    "Extract all readable text from this document image exactly as it appears. "
+    "Preserve line breaks, numbers, names, dates, and addresses. "
+    "Do not summarize, explain, or add commentary. Return plain text only."
+)
+
+
+def ocr_image_bytes(image_bytes: bytes, mime_type: str) -> str:
+    """OCR an image using Groq Vision, with pytesseract fallback."""
+    try:
+        text = ask_groq_vision(image_bytes, mime_type, OCR_PROMPT)
+        if text and text.strip():
+            return text.strip()
+    except Exception:
+        pass
+
+    if pytesseract is not None and Image is not None:
+        try:
+            img = Image.open(io.BytesIO(image_bytes))
+            text = pytesseract.image_to_string(img)
+            if text and text.strip():
+                return text.strip()
+        except Exception:
+            pass
+
+    raise ValueError(
+        "OCR failed. Ensure the Groq Vision model is accessible "
+        "or install pytesseract with Tesseract OCR for local fallback."
+    )
+
+
+def extract_pdf(uploaded_file):
     data = uploaded_file.getvalue()
-    suffix = name.lower().rsplit(".", 1)[-1]
+    pdf = fitz.open(stream=data, filetype="pdf")
+    page_count = len(pdf)
 
-    if suffix == "pdf":
-        pdf = fitz.open(stream=data, filetype="pdf")
-        pages = [page.get_text("text") for page in pdf]
-        page_count = len(pdf)
-        pdf.close()
-        text = "\n".join(pages)
+    pages_text = []
+    scanned_pages = 0
 
-    elif suffix == "docx":
-        if Document is None:
-            raise RuntimeError("python-docx is not installed.")
-        doc = Document(uploaded_file)
-        text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
-        page_count = None
+    for page in pdf:
+        page_text = page.get_text("text").strip()
 
-    elif suffix == "txt":
-        text = data.decode("utf-8", errors="ignore")
-        page_count = None
+        if page_text:
+            pages_text.append(page_text)
+            continue
 
-    else:
-        raise ValueError("Unsupported file type. Upload PDF, DOCX or TXT.")
+        scanned_pages += 1
+        pix = page.get_pixmap(dpi=200)
+        img_bytes = pix.tobytes("png")
+        ocr_text = ocr_image_bytes(img_bytes, "image/png")
+        pages_text.append(ocr_text)
 
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    pdf.close()
 
-    if not text:
-        raise ValueError(
-            f"No selectable text was found in {name}. "
-            "Scanned PDFs need OCR before analysis."
-        )
+    text = "\n".join(pages_text).strip()
+    text = re.sub(r"\n{3,}", "\n\n", text)
 
     return {
-        "name": name,
+        "name": uploaded_file.name,
         "text": text,
         "hash": hashlib.sha256(data).hexdigest(),
         "pages": page_count,
         "characters": len(text),
+        "ocr_pages": scanned_pages,
     }
+
+
+def extract_docx(uploaded_file):
+    if Document is None:
+        raise RuntimeError("python-docx is not installed.")
+
+    data = uploaded_file.getvalue()
+    doc = Document(io.BytesIO(data))
+    text = "\n".join(p.text for p in doc.paragraphs).strip()
+    text = re.sub(r"\n{3,}", "\n\n", text)
+
+    if not text:
+        raise ValueError(f"No readable text found in {uploaded_file.name}.")
+
+    return {
+        "name": uploaded_file.name,
+        "text": text,
+        "hash": hashlib.sha256(data).hexdigest(),
+        "pages": None,
+        "characters": len(text),
+        "ocr_pages": 0,
+    }
+
+
+def extract_txt(uploaded_file):
+    data = uploaded_file.getvalue()
+    text = data.decode("utf-8", errors="ignore").strip()
+    text = re.sub(r"\n{3,}", "\n\n", text)
+
+    if not text:
+        raise ValueError(f"No readable text found in {uploaded_file.name}.")
+
+    return {
+        "name": uploaded_file.name,
+        "text": text,
+        "hash": hashlib.sha256(data).hexdigest(),
+        "pages": None,
+        "characters": len(text),
+        "ocr_pages": 0,
+    }
+
+
+def extract_image(uploaded_file):
+    data = uploaded_file.getvalue()
+    suffix = uploaded_file.name.lower().rsplit(".", 1)[-1]
+
+    mime = {
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "png": "image/png",
+    }.get(suffix, "image/png")
+
+    text = ocr_image_bytes(data, mime)
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+
+    if not text:
+        raise ValueError(f"OCR returned no text for {uploaded_file.name}.")
+
+    return {
+        "name": uploaded_file.name,
+        "text": text,
+        "hash": hashlib.sha256(data).hexdigest(),
+        "pages": 1,
+        "characters": len(text),
+        "ocr_pages": 1,
+    }
+
+
+def extract_document(uploaded_file):
+    name = uploaded_file.name
+    suffix = name.lower().rsplit(".", 1)[-1]
+
+    if suffix == "pdf":
+        return extract_pdf(uploaded_file)
+    if suffix == "docx":
+        return extract_docx(uploaded_file)
+    if suffix == "txt":
+        return extract_txt(uploaded_file)
+    if suffix in ("jpg", "jpeg", "png"):
+        return extract_image(uploaded_file)
+
+    raise ValueError("Unsupported file type. Upload PDF, DOCX, TXT, JPG or PNG.")
 
 
 def chunk_text(text, chunk_size=1100, overlap=160):
@@ -633,8 +1018,9 @@ def compare_documents(extracted):
 
         if not present:
             status = "No applicable"
-        elif len(present) != len(values):
-            status = "No applicable"
+        elif len(present) < len(values):
+            normalized = {normalize_value(value) for _, value in present}
+            status = "Verified" if len(normalized) == 1 else "Mismatch"
         else:
             normalized = {normalize_value(value) for _, value in present}
             status = "Verified" if len(normalized) == 1 else "Mismatch"
@@ -696,6 +1082,7 @@ with st.sidebar:
         st.caption("Key loaded from Streamlit Secrets or environment.")
 
     st.caption(f"Model: `{MODEL_ID}`")
+    st.caption(f"Vision: `{VISION_MODEL_ID}`")
 
     st.markdown("---")
 
@@ -703,7 +1090,7 @@ with st.sidebar:
 
     assistant_files = st.file_uploader(
         "Upload files for CORE Assistant",
-        type=["pdf", "docx", "txt"],
+        type=["pdf", "docx", "txt", "jpg", "jpeg", "png"],
         accept_multiple_files=True,
         key="assistant_uploads",
     )
@@ -722,13 +1109,20 @@ with st.sidebar:
                     try:
                         doc = extract_document(file)
                         new_docs[doc["name"]] = doc["text"]
+                        if doc.get("ocr_pages"):
+                            st.caption(
+                                f"OCR used on {doc['ocr_pages']} page(s) of {doc['name']}."
+                            )
                     except Exception as exc:
                         st.error(f"{file.name}: {exc}")
 
             if new_docs:
                 st.session_state.documents = new_docs
                 st.session_state.messages = []
-                st.success(f"{len(new_docs)} document(s) ready.")
+                st.session_state.toast_message = (
+                    f"{len(new_docs)} document(s) ready."
+                )
+                st.rerun()
 
     if st.session_state.documents:
         st.caption(
@@ -738,7 +1132,7 @@ with st.sidebar:
             st.caption("• " + doc_name)
 
     st.markdown("---")
-    st.caption("CORE v3.1  •  Built for clearer document workflows")
+    st.caption("CORE v3.3  •  OCR + Vision + Verify")
 
 
 # =========================================================
@@ -760,7 +1154,7 @@ render_html(
     '<h1>Clarity at the core.</h1>'
     '<p>'
     'One workspace for document conversations, '
-    'information extraction and cross-document checks.'
+    'OCR, information extraction and cross-document checks.'
     '</p>'
     '</div>'
 )
@@ -828,11 +1222,12 @@ with assistant_tab:
     if not st.session_state.documents:
         render_html(
             '<div class="panel">'
-            '<span class="status-pill">WAITING FOR DOCUMENTS</span>'
+            '<span class="status-pill"><span class="pulse-dot"></span>'
+            'WAITING FOR DOCUMENTS</span>'
             '<h3 style="margin-top:12px">Your workspace is ready.</h3>'
             '<p class="muted">'
-            'Upload one or more PDF, DOCX or TXT files in the sidebar, then select '
-            '<b>Process assistant documents</b>.'
+            'Upload PDF, DOCX, TXT, JPG or PNG files in the sidebar, then select '
+            '<b>Process assistant documents</b>. Scanned PDFs and images are OCR’d automatically.'
             '</p>'
             '</div>'
         )
@@ -909,14 +1304,14 @@ with verify_tab:
 
     render_html(
         '<p class="muted">'
-        'Extract selected fields from multiple documents and compare the values '
-        'side by side. CORE flags differences for human review.'
+        'Extract selected fields from multiple documents (including scanned PDFs and images), '
+        'compare the values side by side, and flag differences for human review.'
         '</p>'
     )
 
     verify_files = st.file_uploader(
         "Upload two or more documents to compare",
-        type=["pdf", "docx", "txt"],
+        type=["pdf", "docx", "txt", "jpg", "jpeg", "png"],
         accept_multiple_files=True,
         key="verify_uploads",
     )
@@ -933,7 +1328,8 @@ with verify_tab:
 
     with verify_col2:
         st.caption(
-            "Supported: PDF, DOCX and TXT. Use clear, readable documents."
+            "Supported: PDF, DOCX, TXT, JPG, PNG. "
+            "Scanned files are OCR’d automatically."
         )
 
     if verify_files and len(verify_files) < 2:
@@ -942,7 +1338,7 @@ with verify_tab:
     if run_verify:
         try:
             file_docs = []
-            with st.spinner("Extracting text from documents..."):
+            with st.spinner("Extracting text (with OCR when needed)..."):
                 for file in verify_files:
                     file_docs.append(extract_document(file))
 
@@ -972,7 +1368,8 @@ with verify_tab:
             }
 
             st.session_state.verify_report = report
-            st.success("Verification analysis completed.")
+            st.session_state.toast_message = "Verification analysis completed."
+            st.rerun()
 
         except Exception as exc:
             st.error(friendly_error(exc))
@@ -1019,30 +1416,41 @@ with verify_tab:
                 '</div>'
             )
 
+        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+
         for row in report["comparison"]:
             status = row["Status"]
 
             if status == "Verified":
                 color = C["success"]
+                icon = "✓"
             elif status == "Mismatch":
                 color = C["danger"]
+                icon = "✕"
             else:
                 color = C["muted"]
+                icon = "—"
 
             with st.expander(
-                f"{row['Field']}  ·  {status}",
+                f"{icon}  {row['Field']}  ·  {status}",
                 expanded=(status == "Mismatch"),
             ):
                 render_html(
-                    f'<span style="color:{color};font-weight:800">'
+                    f'<span style="color:{color};font-weight:800;font-size:12px;'
+                    'letter-spacing:0.5px">'
                     f'{html.escape(status.upper())}'
                     '</span>'
                 )
 
+                st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+
                 for doc_name, value in row["Values"]:
-                    st.write(
-                        f"**{doc_name}:** {value if value else 'Not found'}"
+                    st.markdown(
+                        f"**{doc_name}:** "
+                        f"{value if value else '*Not found*'}"
                     )
+
+        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
 
         st.warning(report["disclaimer"])
 
@@ -1073,7 +1481,8 @@ with about_tab:
             '<h3>CORE Assistant</h3>'
             '<p class="muted">'
             'Retrieval-augmented question answering. CORE searches relevant '
-            'document passages and uses AI to form an answer grounded in those passages.'
+            'document passages and uses AI to form an answer grounded in those passages. '
+            'Scanned PDFs and images are OCR’d automatically via Groq Vision.'
             '</p>'
             '</div>'
         )
@@ -1084,15 +1493,16 @@ with about_tab:
             '<div class="eyebrow">02 / VERIFICATION</div>'
             '<h3>CORE Verify</h3>'
             '<p class="muted">'
-            'Extracts selected fields from multiple files, compares the extracted '
-            'values and highlights possible inconsistencies for review.'
+            'Extracts selected fields from multiple files (including scans and images), '
+            'compares the extracted values, and highlights possible inconsistencies '
+            'for human review.'
             '</p>'
             '</div>'
         )
 
     st.info(
         "Important: CORE is an assistance tool. "
-        "Text extraction and matching can make mistakes. "
+        "Text extraction, OCR and matching can make mistakes. "
         "It does not determine whether a document is genuine. "
         "Results should always be reviewed by a person against the original documents."
     )
@@ -1110,3 +1520,16 @@ render_html(
     'Powered by Streamlit, Groq and semantic retrieval'
     '</p>'
 )
+
+
+# =========================================================
+# TOAST (rendered last so it appears on top)
+# =========================================================
+
+if st.session_state.get("toast_message"):
+    render_html(
+        f'<div class="core-toast">'
+        f'{html.escape(st.session_state.toast_message)}'
+        f'</div>'
+    )
+    st.session_state.toast_message = ""
