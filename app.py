@@ -708,27 +708,52 @@ OCR_PROMPT = (
 
 
 def ocr_image_bytes(image_bytes: bytes, mime_type: str) -> str:
-    """OCR an image using Groq Vision, with pytesseract fallback."""
+    """OCR an image using Groq Vision, with a diagnostic Tesseract fallback."""
+    vision_error = None
+    tesseract_error = None
+
     try:
-        text = ask_groq_vision(image_bytes, mime_type, OCR_PROMPT)
+        # Groq Vision accepts image inputs up to 20 MB. Compress oversized
+        # images before sending so scanned PDF pages do not exceed that limit.
+        vision_bytes = image_bytes
+        vision_mime = mime_type
+
+        if len(vision_bytes) > 15 * 1024 * 1024 and Image is not None:
+            source_image = Image.open(io.BytesIO(vision_bytes)).convert("RGB")
+            source_image.thumbnail((2400, 2400))
+            compressed = io.BytesIO()
+            source_image.save(compressed, format="JPEG", quality=85, optimize=True)
+            vision_bytes = compressed.getvalue()
+            vision_mime = "image/jpeg"
+
+        text = ask_groq_vision(vision_bytes, vision_mime, OCR_PROMPT)
         if text and text.strip():
             return text.strip()
-    except Exception:
-        pass
+        vision_error = RuntimeError("Groq Vision returned no readable text.")
+    except Exception as exc:
+        vision_error = exc
 
     if pytesseract is not None and Image is not None:
         try:
-            img = Image.open(io.BytesIO(image_bytes))
+            img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
             text = pytesseract.image_to_string(img)
             if text and text.strip():
                 return text.strip()
-        except Exception:
-            pass
+            tesseract_error = RuntimeError("Tesseract returned no readable text.")
+        except Exception as exc:
+            tesseract_error = exc
+    elif pytesseract is None:
+        tesseract_error = RuntimeError("The pytesseract Python package is not installed.")
+    else:
+        tesseract_error = RuntimeError("Pillow is not installed, so local OCR cannot run.")
 
-    raise ValueError(
-        "OCR failed. Ensure the Groq Vision model is accessible "
-        "or install pytesseract with Tesseract OCR for local fallback."
-    )
+    details = []
+    if vision_error:
+        details.append(f"Groq Vision: {str(vision_error)[:500]}")
+    if tesseract_error:
+        details.append(f"Tesseract: {str(tesseract_error)[:500]}")
+
+    raise ValueError("OCR failed. " + " | ".join(details))
 
 
 def extract_pdf(uploaded_file):
