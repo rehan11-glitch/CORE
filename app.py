@@ -1,3 +1,4 @@
+
 import streamlit as st
 import fitz
 import hashlib
@@ -44,7 +45,7 @@ st.set_page_config(
 )
 
 MODEL_ID = "openai/gpt-oss-120b"
-VISION_MODEL_ID = "meta-llama/llama-4-scout-17b-16e-instruct"
+VISION_MODEL_ID = "qwen/qwen3.8-27b"
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 DEFAULTS = {
