@@ -1,11 +1,12 @@
-
 import streamlit as st
 import fitz
-import chromadb
 import hashlib
 import json
 import re
 import html
+import os
+import numpy as np
+
 from sentence_transformers import SentenceTransformer
 from groq import Groq
 
@@ -16,7 +17,7 @@ except ImportError:
 
 
 # =====================================================
-# 1. CORE CONFIGURATION
+# 1. CONFIGURATION
 # =====================================================
 
 st.set_page_config(
@@ -32,959 +33,927 @@ if "theme" not in st.session_state:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 
-if "doc_hash" not in st.session_state:
-    st.session_state.doc_hash = None
+if "documents" not in st.session_state:
+    st.session_state.documents = []
 
-if "collection" not in st.session_state:
-    st.session_state.collection = None
-
-if "document_name" not in st.session_state:
-    st.session_state.document_name = None
+if "verify_report" not in st.session_state:
+    st.session_state.verify_report = None
 
 
 # =====================================================
-# 2. THEME ENGINE
+# 2. API CONFIGURATION
 # =====================================================
 
-DARK = st.session_state.theme == "Dark"
+def get_api_key():
 
-BG = "#101114" if DARK else "#F7F7F8"
-SIDEBAR = "#18191D" if DARK else "#FFFFFF"
-CARD = "#1C1E23" if DARK else "#FFFFFF"
-TEXT = "#F4F4F5" if DARK else "#202124"
-MUTED = "#A1A1AA" if DARK else "#71717A"
-BORDER = "#30323A" if DARK else "#E5E7EB"
-INPUT = "#24262D" if DARK else "#FFFFFF"
+    try:
+        return st.secrets["GROQ_API_KEY"]
+
+    except Exception:
+        return os.getenv("GROQ_API_KEY")
+
+
+def get_client():
+
+    key = get_api_key()
+
+    if not key:
+        return None
+
+    return Groq(api_key=key)
+
+
+# =====================================================
+# 3. EMBEDDED CORE LOGO
+# =====================================================
+
+CORE_LOGO = """
+<svg width="65" height="65" viewBox="0 0 100 100"
+xmlns="http://www.w3.org/2000/svg">
+
+<rect width="100" height="100" rx="25"
+fill="#F97316"/>
+
+<path d="M68 29
+C58 18 39 19 27 32
+C12 49 20 76 41 82
+C52 86 64 81 71 72"
+stroke="white"
+stroke-width="11"
+fill="none"
+stroke-linecap="round"/>
+
+<circle cx="68" cy="50" r="7" fill="white"/>
+
+</svg>
+"""
+
+
+# =====================================================
+# 4. THEME
+# =====================================================
+
+dark = st.session_state.theme == "Dark"
+
+if dark:
+
+    bg = "#111315"
+    card = "#1B1E21"
+    text = "#F5F5F4"
+    muted = "#A1A1AA"
+    border = "#303438"
+
+else:
+
+    bg = "#F7F7F5"
+    card = "#FFFFFF"
+    text = "#202124"
+    muted = "#71717A"
+    border = "#E5E5E5"
+
 
 st.markdown(f"""
 <style>
+
 .stApp {{
-    background: {BG};
-    color: {TEXT};
+    background-color: {bg};
+    color: {text};
 }}
 
-[data-testid="stSidebar"] {{
-    background: {SIDEBAR};
-    border-right: 1px solid {BORDER};
-}}
-
-[data-testid="stSidebar"] * {{
-    color: {TEXT};
-}}
-
-.block-container {{
-    max-width: 1250px;
-    padding-top: 2rem;
-    padding-bottom: 3rem;
+section[data-testid="stSidebar"] {{
+    background-color: {card};
+    border-right: 1px solid {border};
 }}
 
 h1, h2, h3, p, label {{
-    color: {TEXT};
-}}
-
-.core-logo {{
-    font-size: 42px;
-    font-weight: 900;
-    letter-spacing: -2px;
-    color: #F07836;
-    margin-bottom: 0;
-}}
-
-.core-subtitle {{
-    font-size: 10px;
-    letter-spacing: 3px;
-    color: {MUTED};
-    font-weight: 700;
+    color: {text};
 }}
 
 .core-card {{
-    background: {CARD};
-    border: 1px solid {BORDER};
+    background: {card};
+    border: 1px solid {border};
     border-radius: 16px;
     padding: 22px;
     margin-bottom: 15px;
 }}
 
-.core-badge {{
-    display: inline-block;
-    background: rgba(240,120,54,0.13);
-    color: #F07836;
-    padding: 6px 12px;
-    border-radius: 30px;
-    font-size: 11px;
+.core-title {{
+    font-size: 38px;
     font-weight: 800;
-    letter-spacing: 1px;
+    letter-spacing: -1.5px;
+}}
+
+.core-orange {{
+    color: #F97316;
 }}
 
 .core-muted {{
-    color: {MUTED};
-    font-size: 13px;
+    color: {muted};
 }}
 
 .stButton > button {{
-    background: #F07836;
+    background: #F97316;
     color: white;
     border: none;
-    border-radius: 10px;
+    border-radius: 9px;
     font-weight: 700;
     min-height: 42px;
 }}
 
 .stButton > button:hover {{
-    background: #D96325;
+    background: #EA580C;
     color: white;
     border: none;
 }}
 
-.stTextInput input,
-.stTextArea textarea {{
-    background: {INPUT};
-    color: {TEXT};
-    border-radius: 10px;
-    border: 1px solid {BORDER};
-}}
-
 [data-testid="stFileUploader"] {{
-    background: {CARD};
-    border: 1px dashed #F07836;
-    border-radius: 14px;
+    border: 1px dashed #F97316;
+    border-radius: 12px;
     padding: 12px;
 }}
 
-[data-testid="stChatMessage"] {{
-    background: {CARD};
-    border: 1px solid {BORDER};
-    border-radius: 14px;
-}}
-
-.stTabs [data-baseweb="tab"] {{
-    color: {TEXT};
-    font-weight: 700;
+.stTabs [data-baseweb="tab-list"] {{
+    gap: 20px;
 }}
 
 .stTabs [aria-selected="true"] {{
-    color: #F07836 !important;
+    color: #F97316 !important;
 }}
 
-hr {{
-    border-color: {BORDER};
-}}
-
-footer {{
-    visibility: hidden;
-}}
 </style>
 """, unsafe_allow_html=True)
 
 
 # =====================================================
-# 3. LOGO
+# 5. HEADER
 # =====================================================
 
-CORE_LOGO = """
-<div style="display:flex;align-items:center;gap:10px;">
-<svg width="43" height="43" viewBox="0 0 100 100"
-xmlns="http://www.w3.org/2000/svg">
-<rect width="100" height="100" rx="25" fill="#F07836"/>
-<path d="M68 31 C58 20 38 22 29 36
-C18 54 28 76 48 78 C57 79 65 75 70 68"
-fill="none" stroke="white" stroke-width="11"
-stroke-linecap="round"/>
-<circle cx="72" cy="70" r="7" fill="white"/>
-</svg>
-<div>
-<div class="core-logo">CORE<span style="color:#F07836">.</span></div>
-<div class="core-subtitle">INTELLIGENT DOCUMENT AI</div>
-</div>
-</div>
-"""
+col1, col2 = st.columns([5, 1])
+
+with col1:
+
+    st.markdown(f"""
+    <div style="display:flex;align-items:center;gap:15px;">
+        {CORE_LOGO}
+        <div>
+            <div class="core-title">
+                C<span class="core-orange">O</span>RE
+            </div>
+            <div style="color:{muted};font-size:12px;
+            letter-spacing:3px;">
+                INTELLIGENT DOCUMENT AI
+            </div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+with col2:
+
+    if st.button(
+        "☀️ Light" if dark else "🌙 Dark",
+        use_container_width=True
+    ):
+
+        st.session_state.theme = (
+            "Light" if dark else "Dark"
+        )
+
+        st.rerun()
+
+
+st.markdown("---")
+
 
 # =====================================================
-# 4. API AND MODEL CONFIGURATION
+# 6. MODEL LOADING
 # =====================================================
-
-try:
-    GROQ_API_KEY = st.secrets["GROQ_API_KEY"]
-except Exception:
-    GROQ_API_KEY = ""
-
-MODEL_NAME = "openai/gpt-oss-120b"
-
-
-def get_groq_client():
-    if not GROQ_API_KEY:
-        return None
-    return Groq(api_key=GROQ_API_KEY)
-
 
 @st.cache_resource
 def load_embedding_model():
-    return SentenceTransformer("all-MiniLM-L6-v2")
 
-
-@st.cache_resource
-def get_chroma_client():
-    return chromadb.Client()
+    return SentenceTransformer(
+        "all-MiniLM-L6-v2"
+    )
 
 
 # =====================================================
-# 5. DOCUMENT TEXT EXTRACTION
+# 7. DOCUMENT EXTRACTION
 # =====================================================
 
-def extract_pdf_text(file_bytes):
-    pdf = fitz.open(stream=file_bytes, filetype="pdf")
-    pages = []
+def extract_text(uploaded_file):
 
-    for page_number, page in enumerate(pdf, start=1):
-        text = page.get_text("text")
-        if text.strip():
-            pages.append(
-                f"[Page {page_number}]\n{text}"
+    name = uploaded_file.name.lower()
+
+    try:
+
+        if name.endswith(".pdf"):
+
+            pdf = fitz.open(
+                stream=uploaded_file.getvalue(),
+                filetype="pdf"
             )
 
-    return "\n\n".join(pages)
+            text = "\n".join(
+                page.get_text()
+                for page in pdf
+            )
 
+            pdf.close()
 
-def extract_docx_text(file_bytes):
-    if Document is None:
-        raise ValueError(
-            "DOCX support requires python-docx. "
-            "Add python-docx to requirements.txt."
-        )
+            return text
 
-    import io
-    doc = Document(io.BytesIO(file_bytes))
+        elif name.endswith(".docx"):
 
-    paragraphs = [
-        paragraph.text
-        for paragraph in doc.paragraphs
-        if paragraph.text.strip()
-    ]
+            if Document is None:
+                return ""
 
-    return "\n".join(paragraphs)
+            doc = Document(uploaded_file)
 
+            return "\n".join(
+                paragraph.text
+                for paragraph in doc.paragraphs
+            )
 
-def extract_document_text(uploaded_file):
-    file_bytes = uploaded_file.getvalue()
-    extension = uploaded_file.name.lower().split(".")[-1]
+        elif name.endswith(".txt"):
 
-    if extension == "pdf":
-        return extract_pdf_text(file_bytes)
+            return uploaded_file.getvalue().decode(
+                "utf-8",
+                errors="ignore"
+            )
 
-    elif extension == "docx":
-        return extract_docx_text(file_bytes)
+    except Exception as e:
 
-    elif extension == "txt":
-        return file_bytes.decode("utf-8", errors="ignore")
+        st.error(f"Extraction error: {e}")
 
-    raise ValueError("Unsupported document format.")
+    return ""
 
 
 # =====================================================
-# 6. CORE ASSISTANT - RAG PROCESSING
+# 8. TEXT CHUNKING
 # =====================================================
 
-def create_chunks(text, chunk_size=1000, overlap=150):
+def split_text(text, chunk_size=800, overlap=150):
+
+    words = text.split()
+
     chunks = []
 
     start = 0
 
-    while start < len(text):
-        end = start + chunk_size
-        chunk = text[start:end]
+    while start < len(words):
 
-        if chunk.strip():
-            chunks.append(chunk)
+        chunk = words[start:start + chunk_size]
+
+        chunks.append(" ".join(chunk))
 
         start += chunk_size - overlap
 
     return chunks
 
 
-def process_pdf(file_bytes, file_hash):
-    pdf = fitz.open(stream=file_bytes, filetype="pdf")
+# =====================================================
+# 9. SEMANTIC SEARCH
+# =====================================================
 
-    full_text = []
+def semantic_search(query, chunks, model):
 
-    for page_number, page in enumerate(pdf, start=1):
-        page_text = page.get_text("text")
+    if not chunks:
+        return []
 
-        if page_text.strip():
-            full_text.append(
-                f"[Page {page_number}]\n{page_text}"
-            )
+    embeddings = model.encode(
+        chunks,
+        normalize_embeddings=True
+    )
 
-    combined_text = "\n\n".join(full_text)
+    query_embedding = model.encode(
+        [query],
+        normalize_embeddings=True
+    )[0]
 
-    if not combined_text.strip():
-        raise ValueError(
-            "No readable text found. "
-            "This PDF may be scanned."
-        )
+    scores = np.dot(
+        embeddings,
+        query_embedding
+    )
 
-    chunks = create_chunks(combined_text)
+    indices = np.argsort(scores)[::-1][:4]
 
-    model = load_embedding_model()
-    embeddings = model.encode(chunks).tolist()
+    return [
+        chunks[i]
+        for i in indices
+        if scores[i] > 0.15
+    ]
 
-    client = get_chroma_client()
 
-    collection_name = "core_" + file_hash[:16]
+# =====================================================
+# 10. GROQ RESPONSE
+# =====================================================
+
+def ask_groq(prompt, system_prompt=None):
+
+    client = get_client()
+
+    if not client:
+        return "GROQ_API_KEY is missing. Configure your API key."
 
     try:
-        client.delete_collection(collection_name)
-    except Exception:
-        pass
 
-    collection = client.create_collection(
-        name=collection_name
-    )
+        response = client.chat.completions.create(
 
-    collection.add(
-        ids=[
-            f"chunk_{i}"
-            for i in range(len(chunks))
-        ],
-        documents=chunks,
-        embeddings=embeddings,
-        metadatas=[
-            {"chunk": i}
-            for i in range(len(chunks))
-        ]
-    )
+            model="llama-3.3-70b-versatile",
 
-    return collection, len(pdf), len(chunks)
+            messages=[
 
+                {
+                    "role": "system",
+                    "content": system_prompt or
+                    "You are CORE, an intelligent document assistant."
+                },
 
-def ask_core_assistant(question):
-    client = get_groq_client()
+                {
+                    "role": "user",
+                    "content": prompt
+                }
 
-    if client is None:
-        return (
-            "Groq API key is missing. "
-            "Please configure GROQ_API_KEY in Streamlit secrets."
-        ), []
+            ],
 
-    collection = st.session_state.collection
+            temperature=0.2
 
-    model = load_embedding_model()
-    question_embedding = model.encode(
-        [question]
-    ).tolist()
+        )
 
-    results = collection.query(
-        query_embeddings=question_embedding,
-        n_results=3
-    )
+        return response.choices[0].message.content
 
-    documents = results.get("documents", [[]])[0]
-    context = "\n\n".join(documents)
+    except Exception as e:
 
-    prompt = f"""
-You are CORE, an intelligent document assistant.
-
-Answer the user's question using the provided document context.
-
-Rules:
-- Be clear and accurate.
-- Do not invent information.
-- If the answer is not in the document, say so.
-- Use simple language.
-- Mention relevant page numbers when available.
-
-DOCUMENT CONTEXT:
-{context}
-
-USER QUESTION:
-{question}
-"""
-
-    response = client.chat.completions.create(
-        model=MODEL_NAME,
-        messages=[
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        temperature=0.2
-    )
-
-    answer = response.choices[0].message.content
-
-    pages = sorted(set(
-        re.findall(r"\[Page (\d+)\]", context)
-    ))
-
-    return answer, pages
+        return f"AI Error: {str(e)}"
 
 
 # =====================================================
-# 7. CORE VERIFY - AI FIELD EXTRACTION
+# 11. SIDEBAR
 # =====================================================
 
-VERIFY_FIELDS = [
-    "full_name",
-    "date_of_birth",
-    "registration_number",
-    "father_name",
-    "mother_name",
-    "email",
-    "phone_number",
-    "address"
-]
+with st.sidebar:
+
+    st.markdown("## 🟠 CORE")
+
+    st.caption("Intelligent Document Platform")
+
+    st.markdown("---")
+
+    st.markdown("### Platform")
+
+    st.markdown("📄 CORE ASSISTANT")
+
+    st.markdown("🔍 CORE VERIFY")
+
+    st.markdown("---")
+
+    st.caption("CORE v2.1")
+
+    st.caption("Built for intelligent document analysis.")
 
 
-def extract_fields_with_ai(document_text, filename):
-    client = get_groq_client()
+# =====================================================
+# 12. MAIN TABS
+# =====================================================
 
-    if client is None:
-        raise ValueError(
-            "Groq API key is required for CORE VERIFY."
+assistant_tab, verify_tab = st.tabs([
+
+    "📄 CORE ASSISTANT",
+
+    "🔍 CORE VERIFY"
+
+])
+
+
+# =====================================================
+# 13. CORE ASSISTANT
+# =====================================================
+
+with assistant_tab:
+
+    st.markdown("## CORE ASSISTANT")
+
+    st.markdown(
+        "Upload your documents and ask questions using AI."
+    )
+
+    uploaded_files = st.file_uploader(
+
+        "Upload documents",
+
+        type=["pdf", "docx", "txt"],
+
+        accept_multiple_files=True,
+
+        key="assistant_upload"
+
+    )
+
+    if uploaded_files:
+
+        all_text = []
+
+        for file in uploaded_files:
+
+            extracted = extract_text(file)
+
+            if extracted.strip():
+
+                all_text.append(extracted)
+
+        combined_text = "\n".join(all_text)
+
+        file_hash = hashlib.sha256(
+            combined_text.encode()
+        ).hexdigest()
+
+        if combined_text:
+
+            if st.session_state.get("doc_hash") != file_hash:
+
+                with st.spinner("Processing documents..."):
+
+                    chunks = split_text(combined_text)
+
+                    st.session_state.documents = chunks
+
+                    st.session_state.doc_hash = file_hash
+
+                st.success(
+                    f"{len(uploaded_files)} document(s) processed."
+                )
+
+    if st.session_state.documents:
+
+        st.markdown("---")
+
+        st.markdown("### Ask CORE")
+
+        question = st.chat_input(
+            "Ask anything about your uploaded documents..."
         )
 
-    prompt = f"""
-You are a document information extraction assistant.
+        if question:
 
-Extract the following fields from the supplied document:
+            st.session_state.messages.append({
 
-- full_name
-- date_of_birth
-- registration_number
-- father_name
-- mother_name
-- email
-- phone_number
-- address
-
-Return ONLY a valid JSON object.
-Use null when a field is not present.
-Do not guess or invent information.
-Preserve the original spelling and values.
-
-DOCUMENT NAME:
-{filename}
-
-DOCUMENT TEXT:
-{document_text[:12000]}
-"""
-
-    response = client.chat.completions.create(
-        model=MODEL_NAME,
-        messages=[
-            {
                 "role": "user",
-                "content": prompt
-            }
-        ],
-        temperature=0
-    )
 
-    raw = response.choices[0].message.content.strip()
+                "content": question
 
-    raw = re.sub(
-        r"^```(?:json)?\s*|\s*```$",
-        "",
-        raw
-    )
+            })
 
-    data = json.loads(raw)
+            with st.spinner("CORE is thinking..."):
 
-    return {
-        field: (
-            str(data.get(field)).strip()
-            if data.get(field) not in [None, "", "null"]
-            else None
-        )
-        for field in VERIFY_FIELDS
-    }
+                model = load_embedding_model()
 
+                relevant_chunks = semantic_search(
 
-def normalize_value(value):
-    if value is None:
-        return None
+                    question,
 
-    value = str(value).strip().lower()
-    value = re.sub(r"\s+", " ", value)
+                    st.session_state.documents,
 
-    return value if value else None
+                    model
 
+                )
 
-def compare_documents(extracted_documents):
-    report = []
+                context = "\n\n".join(
+                    relevant_chunks
+                )
 
-    for field in VERIFY_FIELDS:
-        available = []
+                prompt = f"""
+                DOCUMENT CONTEXT:
 
-        for filename, values in extracted_documents.items():
-            value = values.get(field)
+                {context}
 
-            if value:
-                available.append({
-                    "document": filename,
-                    "value": value
+                USER QUESTION:
+
+                {question}
+
+                Answer using the document context.
+                If the answer is unavailable, clearly say so.
+                """
+
+                answer = ask_groq(prompt)
+
+                st.session_state.messages.append({
+
+                    "role": "assistant",
+
+                    "content": answer
+
                 })
 
-        if len(available) < 2:
+            st.rerun()
+
+        for message in st.session_state.messages:
+
+            with st.chat_message(message["role"]):
+
+                st.markdown(message["content"])
+
+
+# =====================================================
+# 14. CORE VERIFY - EXTRACTION
+# =====================================================
+
+def extract_document_details(text):
+
+    prompt = f"""
+    Extract important identity and document information.
+
+    Return ONLY valid JSON.
+
+    Extract fields such as:
+
+    name
+    date_of_birth
+    document_number
+    address
+    phone_number
+    email
+    gender
+    issue_date
+    expiry_date
+
+    Do not invent missing information.
+    Use null for unavailable fields.
+
+    DOCUMENT:
+
+    {text[:12000]}
+
+    JSON FORMAT:
+
+    {{
+        "name": null,
+        "date_of_birth": null,
+        "document_number": null,
+        "address": null,
+        "phone_number": null,
+        "email": null,
+        "gender": null,
+        "issue_date": null,
+        "expiry_date": null
+    }}
+    """
+
+    response = ask_groq(prompt)
+
+    try:
+
+        cleaned = re.sub(
+            r"```(?:json)?|```",
+            "",
+            response
+        ).strip()
+
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+
+        if start == -1 or end == -1:
+            return {}
+
+        return json.loads(
+            cleaned[start:end + 1]
+        )
+
+    except Exception:
+
+        return {}
+
+
+# =====================================================
+# 15. CORE VERIFY - COMPARISON
+# =====================================================
+
+def compare_documents(documents):
+
+    fields = [
+
+        "name",
+        "date_of_birth",
+        "document_number",
+        "address",
+        "phone_number",
+        "email",
+        "gender",
+        "issue_date",
+        "expiry_date"
+
+    ]
+
+    report = []
+
+    for field in fields:
+
+        values = []
+
+        for document_name, details in documents:
+
+            value = details.get(field)
+
+            if value:
+
+                values.append({
+
+                    "document": document_name,
+
+                    "value": str(value).strip()
+
+                })
+
+        if len(values) < 2:
+
             status = "No applicable"
 
-        else:
-            normalized_values = {
-                normalize_value(item["value"])
-                for item in available
-            }
+            explanation = (
+                "Insufficient information for comparison."
+            )
 
-            if len(normalized_values) == 1:
+        else:
+
+            unique_values = set(
+
+                re.sub(
+                    r"\s+",
+                    " ",
+                    item["value"].lower()
+                )
+
+                for item in values
+
+            )
+
+            if len(unique_values) == 1:
+
                 status = "Verified"
+
+                explanation = (
+                    "Available document values match."
+                )
+
             else:
+
                 status = "Mismatch"
 
+                explanation = (
+                    "Different values detected. "
+                    "Human review required."
+                )
+
         report.append({
-            "Field": field.replace("_", " ").title(),
-            "Status": status,
-            "Documents with data": len(available),
-            "Extracted values": " | ".join(
-                f'{item["document"]}: {item["value"]}'
-                for item in available
-            ) if available else "No information found"
+
+            "field": field.replace("_", " ").title(),
+
+            "status": status,
+
+            "values": values,
+
+            "explanation": explanation
+
         })
 
     return report
 
 
 # =====================================================
-# 8. SIDEBAR
-# =====================================================
-
-with st.sidebar:
-
-    st.markdown(CORE_LOGO, unsafe_allow_html=True)
-
-    st.write("")
-
-    st.caption("YOUR DOCUMENT INTELLIGENCE WORKSPACE")
-
-    st.divider()
-
-    st.markdown("### Appearance")
-
-    selected_theme = st.radio(
-        "Choose interface",
-        ["Dark", "Light"],
-        index=0 if DARK else 1,
-        horizontal=True
-    )
-
-    if selected_theme != st.session_state.theme:
-        st.session_state.theme = selected_theme
-        st.rerun()
-
-    st.divider()
-
-    st.markdown("### Workspace")
-
-    st.markdown(
-        """
-        <div class="core-card">
-        <b style="color:#F07836">01 · CORE ASSISTANT</b>
-        <p class="core-muted">
-        Ask questions and explore your PDF documents.
-        </p>
-        <br>
-        <b style="color:#F07836">02 · CORE VERIFY</b>
-        <p class="core-muted">
-        Compare information across admission documents.
-        </p>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-
-    st.divider()
-
-    st.caption("CORE v2.1 · BUILT FOR INTELLIGENCE")
-
-
-# =====================================================
-# 9. MAIN HEADER
-# =====================================================
-
-st.markdown(CORE_LOGO, unsafe_allow_html=True)
-
-st.write("")
-
-st.markdown(
-    '<span class="core-badge">INTELLIGENT DOCUMENT WORKSPACE</span>',
-    unsafe_allow_html=True
-)
-
-st.write("")
-
-st.title("Your documents. Smarter.")
-
-st.markdown(
-    f'<p style="color:{MUTED}">'
-    'One workspace for document understanding and verification.'
-    '</p>',
-    unsafe_allow_html=True
-)
-
-st.divider()
-
-
-# =====================================================
-# 10. MODULE NAVIGATION
-# =====================================================
-
-assistant_tab, verify_tab = st.tabs([
-    "🧠  CORE ASSISTANT",
-    "🛡️  CORE VERIFY"
-])
-
-
-# =====================================================
-# 11. CORE ASSISTANT MODULE
-# =====================================================
-
-with assistant_tab:
-
-    st.subheader("CORE Assistant")
-
-    st.markdown(
-        '<p class="core-muted">'
-        'Upload a PDF, ask questions and get answers based on its contents.'
-        '</p>',
-        unsafe_allow_html=True
-    )
-
-    uploaded_pdf = st.file_uploader(
-        "Upload your PDF document",
-        type=["pdf"],
-        key="assistant_pdf"
-    )
-
-    if uploaded_pdf is not None:
-
-        file_bytes = uploaded_pdf.getvalue()
-
-        file_hash = hashlib.sha256(
-            file_bytes
-        ).hexdigest()
-
-        if file_hash != st.session_state.doc_hash:
-
-            with st.spinner(
-                "CORE is reading and indexing your document..."
-            ):
-
-                try:
-                    collection, pages, chunks = process_pdf(
-                        file_bytes,
-                        file_hash
-                    )
-
-                    st.session_state.collection = collection
-                    st.session_state.doc_hash = file_hash
-                    st.session_state.document_name = uploaded_pdf.name
-                    st.session_state.messages = []
-                    st.session_state.total_pages = pages
-                    st.session_state.total_chunks = chunks
-
-                except Exception as error:
-                    st.error(f"Document processing failed: {error}")
-
-        if st.session_state.doc_hash == file_hash:
-
-            st.markdown(
-                f"""
-                <div class="core-card">
-                <span class="core-badge">DOCUMENT READY</span>
-                <h3>{html.escape(uploaded_pdf.name)}</h3>
-                <p class="core-muted">
-                {st.session_state.total_pages} pages
-                · {st.session_state.total_chunks} text chunks
-                </p>
-                </div>
-                """,
-                unsafe_allow_html=True
-            )
-
-            if not GROQ_API_KEY:
-                st.warning(
-                    "Add your Groq API key to enable AI answers."
-                )
-
-            for message in st.session_state.messages:
-
-                with st.chat_message(message["role"]):
-                    st.markdown(message["content"])
-
-            question = st.chat_input(
-                "Ask anything about your document..."
-            )
-
-            if question:
-
-                st.session_state.messages.append({
-                    "role": "user",
-                    "content": question
-                })
-
-                with st.chat_message("user"):
-                    st.markdown(question)
-
-                with st.chat_message("assistant"):
-
-                    with st.spinner("CORE is thinking..."):
-
-                        try:
-                            answer, pages = ask_core_assistant(
-                                question
-                            )
-
-                            if pages:
-                                answer += (
-                                    "\n\n**Relevant pages:** "
-                                    + ", ".join(pages)
-                                )
-
-                            st.markdown(answer)
-
-                        except Exception as error:
-                            answer = (
-                                f"Something went wrong: {error}"
-                            )
-                            st.error(answer)
-
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": answer
-                })
-
-    else:
-
-        st.markdown(
-            """
-            <div class="core-card">
-            <h3>Welcome to CORE Assistant.</h3>
-            <p class="core-muted">
-            Your AI-powered document companion is ready.
-            Upload a PDF to begin exploring its contents.
-            </p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-
-# =====================================================
-# 12. CORE VERIFY MODULE
+# 16. CORE VERIFY INTERFACE
 # =====================================================
 
 with verify_tab:
 
-    st.subheader("CORE Verify")
+    st.markdown("## CORE VERIFY")
 
     st.markdown(
-        '<p class="core-muted">'
-        'Compare information across multiple college admission documents.'
-        '</p>',
-        unsafe_allow_html=True
+        "Compare information across multiple documents."
     )
 
-    st.markdown(
-        """
-        <div class="core-card">
-        <span class="core-badge">DOCUMENT VERIFICATION</span>
-        <h3>One student. Multiple documents.</h3>
-        <p class="core-muted">
-        CORE extracts available details and checks whether
-        corresponding information is consistent across documents.
-        </p>
-        </div>
-        """,
-        unsafe_allow_html=True
+    st.info(
+        "Upload up to 9 documents. CORE extracts available "
+        "details and identifies matching or conflicting values."
     )
 
-    uploaded_documents = st.file_uploader(
-        "Upload up to 9 documents",
+    verify_files = st.file_uploader(
+
+        "Upload documents for verification",
+
         type=["pdf", "docx", "txt"],
+
         accept_multiple_files=True,
-        key="verify_documents"
+
+        key="verify_upload",
+
     )
 
-    if uploaded_documents:
+    if verify_files:
 
-        if len(uploaded_documents) > 9:
-            st.error("Please upload a maximum of 9 documents.")
+        if len(verify_files) > 9:
+
+            st.error(
+                "Maximum 9 documents allowed."
+            )
 
         else:
 
-            st.write(
-                f"**{len(uploaded_documents)} document(s) selected.**"
+            st.markdown(
+                f"**{len(verify_files)} document(s) selected.**"
             )
 
-            for document in uploaded_documents:
-                st.write(f"📄 {document.name}")
+            for file in verify_files:
+
+                st.write(
+                    "📄 " + file.name
+                )
 
             if st.button(
-                "Start Verification",
+                "START VERIFICATION",
                 use_container_width=True
             ):
 
-                if not GROQ_API_KEY:
+                extracted_documents = []
+
+                progress = st.progress(0)
+
+                for index, file in enumerate(verify_files):
+
+                    with st.spinner(
+                        f"Analyzing {file.name}..."
+                    ):
+
+                        document_text = extract_text(file)
+
+                        if document_text.strip():
+
+                            details = extract_document_details(
+                                document_text
+                            )
+
+                            extracted_documents.append((
+
+                                file.name,
+
+                                details
+
+                            ))
+
+                    progress.progress(
+                        (index + 1) / len(verify_files)
+                    )
+
+                if len(extracted_documents) < 2:
+
                     st.error(
-                        "Groq API key is missing. "
-                        "Configure GROQ_API_KEY in Streamlit secrets."
+                        "At least two readable documents "
+                        "are required for comparison."
                     )
 
                 else:
 
-                    extracted_documents = {}
+                    report = compare_documents(
+                        extracted_documents
+                    )
 
-                    progress = st.progress(0)
+                    st.session_state.verify_report = report
 
-                    try:
+                    st.success(
+                        "Document comparison completed!"
+                    )
 
-                        for index, document in enumerate(
-                            uploaded_documents
-                        ):
 
-                            with st.spinner(
-                                f"Analyzing {document.name}..."
-                            ):
+# =====================================================
+# 17. VERIFICATION REPORT
+# =====================================================
 
-                                document_text = extract_document_text(
-                                    document
-                                )
+    if st.session_state.verify_report:
 
-                                if not document_text.strip():
-                                    raise ValueError(
-                                        f"No readable text found in "
-                                        f"{document.name}. "
-                                        "Scanned PDFs need OCR support."
-                                    )
+        st.markdown("---")
 
-                                extracted_documents[
-                                    document.name
-                                ] = extract_fields_with_ai(
-                                    document_text,
-                                    document.name
-                                )
-
-                            progress.progress(
-                                (index + 1) / len(uploaded_documents)
-                            )
-
-                        report = compare_documents(
-                            extracted_documents
-                        )
-
-                        st.session_state.verify_report = report
-                        st.session_state.verify_data = extracted_documents
-
-                        st.success(
-                            "Document comparison completed!"
-                        )
-
-                    except Exception as error:
-                        st.error(
-                            f"Verification could not be completed: {error}"
-                        )
-
-    if "verify_report" in st.session_state:
-
-        st.divider()
-
-        st.markdown("### Verification Results")
+        st.markdown("### VERIFICATION REPORT")
 
         report = st.session_state.verify_report
 
         verified = sum(
             1 for item in report
-            if item["Status"] == "Verified"
+            if item["status"] == "Verified"
         )
 
         mismatches = sum(
             1 for item in report
-            if item["Status"] == "Mismatch"
+            if item["status"] == "Mismatch"
         )
 
         not_applicable = sum(
             1 for item in report
-            if item["Status"] == "No applicable"
+            if item["status"] == "No applicable"
         )
 
-        col1, col2, col3 = st.columns(3)
+        c1, c2, c3 = st.columns(3)
 
-        col1.metric("Verified", verified)
-        col2.metric("Mismatch", mismatches)
-        col3.metric("No applicable", not_applicable)
+        c1.metric("Verified", verified)
 
-        st.dataframe(
-            report,
-            use_container_width=True,
-            hide_index=True
-        )
+        c2.metric("Mismatch", mismatches)
 
-        st.markdown("### Extracted Document Details")
+        c3.metric("No applicable", not_applicable)
 
-        for filename, values in st.session_state.verify_data.items():
+        st.markdown("---")
 
-            with st.expander(filename):
+        for item in report:
 
-                for field, value in values.items():
+            with st.container(border=True):
 
-                    st.write(
-                        f"**{field.replace('_', ' ').title()}:** "
-                        f"{value if value else 'Not found'}"
+                col1, col2 = st.columns([3, 1])
+
+                with col1:
+
+                    st.markdown(
+                        f"**{item['field']}**"
                     )
+
+                    st.caption(
+                        item["explanation"]
+                    )
+
+                    for value in item["values"]:
+
+                        st.write(
+                            f"📄 {value['document']}: "
+                            f"{value['value']}"
+                        )
+
+                with col2:
+
+                    if item["status"] == "Verified":
+
+                        st.success("Verified")
+
+                    elif item["status"] == "Mismatch":
+
+                        st.error("Mismatch")
+
+                    else:
+
+                        st.warning("No applicable")
+
+        st.markdown("---")
+
+        st.warning(
+            """
+            HUMAN REVIEW REQUIRED
+
+            CORE identifies differences in extracted document
+            information. A matching result does not establish
+            document authenticity, identity, or legal validity.
+            OCR errors and extraction mistakes are possible.
+            All important decisions require human review.
+            """
+        )
 
         report_json = json.dumps(
             report,
-            indent=4,
-            ensure_ascii=False
+            indent=4
         )
 
         st.download_button(
-            "Download Verification Report",
+
+            "⬇️ Download Verification Report",
+
             data=report_json,
+
             file_name="CORE_Verification_Report.json",
+
             mime="application/json",
+
             use_container_width=True
-        )
 
-        st.warning(
-            "Important: A mismatch is an inconsistency requiring "
-            "human review. It does not automatically mean a document "
-            "is fraudulent. AI extraction can also make mistakes."
-        )
-
-    else:
-
-        st.info(
-            "Upload your documents above and select Start Verification "
-            "to generate a comparison report."
         )
 
 
 # =====================================================
-# 13. FOOTER
+# 18. FOOTER
 # =====================================================
 
-st.divider()
+st.markdown("---")
 
-footer_col1, footer_col2 = st.columns(2)
+st.markdown(
 
-with footer_col1:
-    st.markdown(
-        "**CORE.** · Intelligent Document AI"
-    )
+    f"""
+    <div style="text-align:center;color:{muted};
+    padding:15px;font-size:12px;">
 
-with footer_col2:
-    st.markdown(
-        "<p style='text-align:right;color:#F07836'>"
-        "CORE v2.1 · Built with intelligence."
-        "</p>",
-        unsafe_allow_html=True
-    )
+    <b style="color:#F97316;">CORE v2.1</b>
+
+    <br>
+
+    Intelligent Document Analysis Platform
+
+    <br>
+
+    Designed to make document intelligence simpler.
+
+    </div>
+    """,
+
+    unsafe_allow_html=True
+
+)
