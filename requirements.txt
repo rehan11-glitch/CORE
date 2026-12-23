@@ -1,7 +1,6 @@
 streamlit
 pymupdf
-chromadb
 sentence-transformers
+numpy
 groq
 python-docx
-numpy
