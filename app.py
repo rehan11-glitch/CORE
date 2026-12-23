@@ -41,7 +41,29 @@ if "verify_report" not in st.session_state:
 
 
 # =====================================================
-# 2. API CONFIGURATION
+# 2. HTML RENDER HELPER (prevents Markdown code blocks)
+# =====================================================
+
+def render_html(html_str: str):
+    """Render raw HTML without Streamlit Markdown treating indentation as code."""
+    if hasattr(st, "html"):
+        st.html(html_str)
+    else:
+        compact = re.sub(r"\n\s*", "", html_str)
+        st.markdown(compact, unsafe_allow_html=True)
+
+
+def render_sidebar_html(html_str: str):
+    """Same as render_html, but for the sidebar context."""
+    if hasattr(st.sidebar, "html"):
+        st.sidebar.html(html_str)
+    else:
+        compact = re.sub(r"\n\s*", "", html_str)
+        st.sidebar.markdown(compact, unsafe_allow_html=True)
+
+
+# =====================================================
+# 3. API CONFIGURATION
 # =====================================================
 
 def get_api_key():
@@ -59,34 +81,31 @@ def get_client():
 
 
 # =====================================================
-# 3. EMBEDDED CORE LOGO
+# 4. EMBEDDED CORE LOGO (single-line SVG)
 # =====================================================
 
-CORE_LOGO = """
-<svg width="72" height="72" viewBox="0 0 100 100"
-xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="coreGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FB923C"/>
-      <stop offset="100%" stop-color="#EA580C"/>
-    </linearGradient>
-    <filter id="coreShadow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#F97316" flood-opacity="0.35"/>
-    </filter>
-  </defs>
-  <rect width="100" height="100" rx="26" fill="url(#coreGrad)" filter="url(#coreShadow)"/>
-  <path d="M68 29
-           C58 18 39 19 27 32
-           C12 49 20 76 41 82
-           C52 86 64 81 71 72"
-        stroke="white" stroke-width="11" fill="none" stroke-linecap="round"/>
-  <circle cx="68" cy="50" r="7" fill="white"/>
-</svg>
-"""
+CORE_LOGO = (
+    '<svg width="72" height="72" viewBox="0 0 100 100" '
+    'xmlns="http://www.w3.org/2000/svg">'
+    '<defs>'
+    '<linearGradient id="coreGrad" x1="0%" y1="0%" x2="100%" y2="100%">'
+    '<stop offset="0%" stop-color="#FB923C"/>'
+    '<stop offset="100%" stop-color="#EA580C"/>'
+    '</linearGradient>'
+    '<filter id="coreShadow" x="-30%" y="-30%" width="160%" height="160%">'
+    '<feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#F97316" flood-opacity="0.35"/>'
+    '</filter>'
+    '</defs>'
+    '<rect width="100" height="100" rx="26" fill="url(#coreGrad)" filter="url(#coreShadow)"/>'
+    '<path d="M68 29 C58 18 39 19 27 32 C12 49 20 76 41 82 C52 86 64 81 71 72" '
+    'stroke="white" stroke-width="11" fill="none" stroke-linecap="round"/>'
+    '<circle cx="68" cy="50" r="7" fill="white"/>'
+    '</svg>'
+)
 
 
 # =====================================================
-# 4. THEME TOKENS
+# 5. THEME TOKENS
 # =====================================================
 
 dark = st.session_state.theme == "Dark"
@@ -128,10 +147,10 @@ else:
 
 
 # =====================================================
-# 5. GLOBAL STYLES
+# 6. GLOBAL STYLES
 # =====================================================
 
-st.markdown(f"""
+STYLE_CSS = f"""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500&display=swap');
 
@@ -163,7 +182,6 @@ st.markdown(f"""
     color: var(--text);
 }}
 
-/* Subtle radial glow behind the app */
 .stApp::before {{
     content: "";
     position: fixed;
@@ -176,7 +194,6 @@ st.markdown(f"""
     z-index: 0;
 }}
 
-/* Sidebar */
 section[data-testid="stSidebar"] {{
     background: var(--bg-elev);
     border-right: 1px solid var(--border);
@@ -186,7 +203,6 @@ section[data-testid="stSidebar"] > div {{
     padding-top: 1.5rem;
 }}
 
-/* Headings */
 h1, h2, h3, h4 {{
     color: var(--text);
     letter-spacing: -0.02em;
@@ -197,7 +213,6 @@ p, label, span {{
     color: var(--text-dim);
 }}
 
-/* Primary buttons */
 .stButton > button {{
     background: linear-gradient(135deg, #FB923C 0%, #F97316 50%, #EA580C 100%);
     color: white;
@@ -223,7 +238,6 @@ p, label, span {{
     transform: translateY(0);
 }}
 
-/* File uploader */
 [data-testid="stFileUploader"] {{
     border: 1.5px dashed var(--border);
     border-radius: 16px;
@@ -237,7 +251,6 @@ p, label, span {{
     background: var(--accent-soft);
 }}
 
-/* Tabs */
 .stTabs [data-baseweb="tab-list"] {{
     gap: 8px;
     background: var(--card);
@@ -266,7 +279,6 @@ p, label, span {{
     display: none;
 }}
 
-/* Chat input */
 [data-testid="stChatInput"] {{
     border-radius: 16px;
     border: 1px solid var(--border);
@@ -278,7 +290,6 @@ p, label, span {{
     box-shadow: 0 0 0 3px var(--accent-soft);
 }}
 
-/* Metrics */
 [data-testid="stMetric"] {{
     background: var(--card);
     border: 1px solid var(--border);
@@ -301,7 +312,6 @@ p, label, span {{
     font-size: 2rem;
 }}
 
-/* Container with border (report rows) */
 [data-testid="stVerticalBlockBorderWrapper"] {{
     background: var(--card);
     border: 1px solid var(--border) !important;
@@ -315,24 +325,20 @@ p, label, span {{
     box-shadow: var(--shadow);
 }}
 
-/* Alerts */
 [data-testid="stAlert"] {{
     border-radius: 14px;
     border: none;
 }}
 
-/* Progress bar */
 .stProgress > div > div > div > div {{
     background: linear-gradient(90deg, #FB923C, #F97316);
 }}
 
-/* Divider */
 hr {{
     border-color: var(--border);
     opacity: 0.6;
 }}
 
-/* Scrollbar */
 ::-webkit-scrollbar {{
     width: 8px;
     height: 8px;
@@ -347,8 +353,6 @@ hr {{
 ::-webkit-scrollbar-thumb:hover {{
     background: var(--accent);
 }}
-
-/* ---------- Custom Components ---------- */
 
 .core-hero {{
     display: flex;
@@ -444,7 +448,6 @@ hr {{
     margin-bottom: 20px;
 }}
 
-/* Chat bubbles */
 .chat-row {{
     display: flex;
     gap: 12px;
@@ -507,7 +510,6 @@ hr {{
     border-bottom-left-radius: 4px;
 }}
 
-/* Empty state */
 .empty-state {{
     text-align: center;
     padding: 60px 20px;
@@ -535,7 +537,6 @@ hr {{
     color: var(--muted);
 }}
 
-/* Report field card */
 .report-field {{
     background: var(--card);
     border: 1px solid var(--border);
@@ -617,7 +618,6 @@ hr {{
     font-size: 11.5px;
 }}
 
-/* Sidebar nav items */
 .nav-item {{
     display: flex;
     align-items: center;
@@ -643,7 +643,6 @@ hr {{
     border: 1px solid rgba(249,115,22,0.25);
 }}
 
-/* Footer */
 .core-footer {{
     text-align: center;
     padding: 28px 20px;
@@ -664,44 +663,39 @@ hr {{
     margin-top: 4px;
 }}
 
-/* Hide Streamlit branding */
 #MainMenu, footer, header {{
     visibility: hidden;
 }}
 
 </style>
-""", unsafe_allow_html=True)
+"""
+
+render_html(STYLE_CSS)
 
 
 # =====================================================
-# 6. HEADER
+# 7. HEADER
 # =====================================================
 
 header_col1, header_col2 = st.columns([5, 1])
 
 with header_col1:
-    st.markdown(f"""
-    <div class="core-hero">
-        <div class="core-hero-left">
-            {CORE_LOGO}
-            <div>
-                <div class="core-title">
-                    C<span class="orange">O</span>RE
-                </div>
-                <div class="core-subtitle">
-                    INTELLIGENT DOCUMENT AI
-                </div>
-            </div>
-        </div>
-        <div class="core-pill">
-            <span class="dot"></span>
-            SYSTEM ONLINE
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    hero_html = (
+        '<div class="core-hero">'
+        '<div class="core-hero-left">'
+        f'{CORE_LOGO}'
+        '<div>'
+        '<div class="core-title">C<span class="orange">O</span>RE</div>'
+        '<div class="core-subtitle">INTELLIGENT DOCUMENT AI</div>'
+        '</div>'
+        '</div>'
+        '<div class="core-pill"><span class="dot"></span>SYSTEM ONLINE</div>'
+        '</div>'
+    )
+    render_html(hero_html)
 
 with header_col2:
-    st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+    render_html("<div style='height: 28px;'></div>")
     if st.button(
         "☀️  Light" if dark else "🌙  Dark",
         use_container_width=True,
@@ -712,7 +706,7 @@ with header_col2:
 
 
 # =====================================================
-# 7. MODEL LOADING
+# 8. MODEL LOADING
 # =====================================================
 
 @st.cache_resource
@@ -721,7 +715,7 @@ def load_embedding_model():
 
 
 # =====================================================
-# 8. DOCUMENT EXTRACTION
+# 9. DOCUMENT EXTRACTION
 # =====================================================
 
 def extract_text(uploaded_file):
@@ -749,7 +743,7 @@ def extract_text(uploaded_file):
 
 
 # =====================================================
-# 9. TEXT CHUNKING
+# 10. TEXT CHUNKING
 # =====================================================
 
 def split_text(text, chunk_size=800, overlap=150):
@@ -764,7 +758,7 @@ def split_text(text, chunk_size=800, overlap=150):
 
 
 # =====================================================
-# 10. SEMANTIC SEARCH
+# 11. SEMANTIC SEARCH
 # =====================================================
 
 def semantic_search(query, chunks, model):
@@ -780,7 +774,7 @@ def semantic_search(query, chunks, model):
 
 
 # =====================================================
-# 11. GROQ RESPONSE
+# 12. GROQ RESPONSE
 # =====================================================
 
 def ask_groq(prompt, system_prompt=None):
@@ -808,98 +802,69 @@ def ask_groq(prompt, system_prompt=None):
 
 
 # =====================================================
-# 12. SIDEBAR
+# 13. SIDEBAR
 # =====================================================
 
 with st.sidebar:
-    st.markdown(f"""
-    <div style="padding: 8px 4px 20px 4px;">
-        <div style="display:flex;align-items:center;gap:12px;">
-            <div style="width:44px;height:44px;border-radius:14px;
-                        background:linear-gradient(135deg,#FB923C,#EA580C);
-                        display:flex;align-items:center;justify-content:center;
-                        color:white;font-weight:900;font-size:18px;
-                        box-shadow:0 6px 16px rgba(249,115,22,0.35);">
-                C
-            </div>
-            <div>
-                <div style="font-weight:800;font-size:17px;color:{text};">
-                    CORE
-                </div>
-                <div style="font-size:11px;color:{muted};letter-spacing:1px;
-                            font-weight:600;">
-                    DOCUMENT AI
-                </div>
-            </div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    sidebar_brand = (
+        '<div style="padding: 8px 4px 20px 4px;">'
+        '<div style="display:flex;align-items:center;gap:12px;">'
+        '<div style="width:44px;height:44px;border-radius:14px;'
+        'background:linear-gradient(135deg,#FB923C,#EA580C);'
+        'display:flex;align-items:center;justify-content:center;'
+        'color:white;font-weight:900;font-size:18px;'
+        'box-shadow:0 6px 16px rgba(249,115,22,0.35);">C</div>'
+        '<div>'
+        f'<div style="font-weight:800;font-size:17px;color:{text};">CORE</div>'
+        f'<div style="font-size:11px;color:{muted};letter-spacing:1px;font-weight:600;">DOCUMENT AI</div>'
+        '</div>'
+        '</div>'
+        '</div>'
+    )
+    render_sidebar_html(sidebar_brand)
 
-    st.markdown(f"""
-    <div style="font-size:11px;font-weight:700;color:{muted};
-                letter-spacing:1.5px;text-transform:uppercase;
-                padding: 8px 4px;">
-        Platform
-    </div>
-    """, unsafe_allow_html=True)
+    render_sidebar_html(
+        f'<div style="font-size:11px;font-weight:700;color:{muted};'
+        'letter-spacing:1.5px;text-transform:uppercase;padding:8px 4px;">Platform</div>'
+    )
 
-    st.markdown(f"""
-    <div class="nav-item active">
-        <span>📄</span> CORE ASSISTANT
-    </div>
-    """, unsafe_allow_html=True)
+    render_sidebar_html(
+        '<div class="nav-item active"><span>📄</span> CORE ASSISTANT</div>'
+    )
 
-    st.markdown(f"""
-    <div class="nav-item">
-        <span>🔍</span> CORE VERIFY
-    </div>
-    """, unsafe_allow_html=True)
+    render_sidebar_html(
+        '<div class="nav-item"><span>🔍</span> CORE VERIFY</div>'
+    )
 
-    st.markdown("<hr style='margin: 24px 0;'>", unsafe_allow_html=True)
+    render_sidebar_html("<hr style='margin: 24px 0;'>")
 
-    st.markdown(f"""
-    <div style="font-size:11px;font-weight:700;color:{muted};
-                letter-spacing:1.5px;text-transform:uppercase;
-                padding: 8px 4px;">
-        System
-    </div>
-    """, unsafe_allow_html=True)
+    render_sidebar_html(
+        f'<div style="font-size:11px;font-weight:700;color:{muted};'
+        'letter-spacing:1.5px;text-transform:uppercase;padding:8px 4px;">System</div>'
+    )
 
-    st.markdown(f"""
-    <div class="nav-item">
-        <span>⚙️</span> Settings
-    </div>
-    """, unsafe_allow_html=True)
+    render_sidebar_html(
+        '<div class="nav-item"><span>⚙️</span> Settings</div>'
+    )
 
-    st.markdown(f"""
-    <div class="nav-item">
-        <span>📊</span> Analytics
-    </div>
-    """, unsafe_allow_html=True)
+    render_sidebar_html(
+        '<div class="nav-item"><span>📊</span> Analytics</div>'
+    )
 
-    st.markdown("<div style='flex:1'></div>", unsafe_allow_html=True)
-
-    st.markdown(f"""
-    <div style="margin-top: 40px; padding: 14px;
-                background: {card_soft}; border-radius: 14px;
-                border: 1px solid {border};">
-        <div style="font-size:11px;color:{muted};font-weight:600;
-                    letter-spacing:1px;text-transform:uppercase;">
-            Version
-        </div>
-        <div style="font-size:15px;font-weight:800;color:{text};
-                    margin-top:4px;">
-            CORE v3.0
-        </div>
-        <div style="font-size:11px;color:{muted};margin-top:6px;">
-            Built for intelligent document analysis.
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_sidebar_html(
+        f'<div style="margin-top:40px;padding:14px;background:{card_soft};'
+        f'border-radius:14px;border:1px solid {border};">'
+        f'<div style="font-size:11px;color:{muted};font-weight:600;'
+        'letter-spacing:1px;text-transform:uppercase;">Version</div>'
+        f'<div style="font-size:15px;font-weight:800;color:{text};margin-top:4px;">CORE v3.0</div>'
+        f'<div style="font-size:11px;color:{muted};margin-top:6px;">'
+        'Built for intelligent document analysis.</div>'
+        '</div>'
+    )
 
 
 # =====================================================
-# 13. MAIN TABS
+# 14. MAIN TABS
 # =====================================================
 
 assistant_tab, verify_tab = st.tabs([
@@ -909,16 +874,16 @@ assistant_tab, verify_tab = st.tabs([
 
 
 # =====================================================
-# 14. CORE ASSISTANT
+# 15. CORE ASSISTANT
 # =====================================================
 
 with assistant_tab:
-    st.markdown(f"""
-    <div class="section-title">CORE Assistant</div>
-    <div class="section-desc">
-        Upload your documents and ask questions using AI-powered semantic search.
-    </div>
-    """, unsafe_allow_html=True)
+    render_html(
+        '<div class="section-title">CORE Assistant</div>'
+        '<div class="section-desc">'
+        'Upload your documents and ask questions using AI-powered semantic search.'
+        '</div>'
+    )
 
     uploaded_files = st.file_uploader(
         "Upload documents",
@@ -947,25 +912,23 @@ with assistant_tab:
             st.success(f"✅ {len(uploaded_files)} document(s) processed and indexed.")
 
     if st.session_state.documents:
-        st.markdown("<hr>", unsafe_allow_html=True)
+        render_html("<hr>")
 
-        # Custom chat message renderer
         for message in st.session_state.messages:
             if message["role"] == "user":
-                st.markdown(f"""
-                <div class="chat-row user">
-                    <div class="chat-avatar user">👤</div>
-                    <div class="chat-bubble user">{html.escape(message["content"])}</div>
-                </div>
-                """, unsafe_allow_html=True)
+                render_html(
+                    '<div class="chat-row user">'
+                    '<div class="chat-avatar user">👤</div>'
+                    f'<div class="chat-bubble user">{html.escape(message["content"])}</div>'
+                    '</div>'
+                )
             else:
-                # Render assistant markdown safely
-                st.markdown(f"""
-                <div class="chat-row">
-                    <div class="chat-avatar assistant">C</div>
-                    <div class="chat-bubble assistant">{message["content"]}</div>
-                </div>
-                """, unsafe_allow_html=True)
+                render_html(
+                    '<div class="chat-row">'
+                    '<div class="chat-avatar assistant">C</div>'
+                    f'<div class="chat-bubble assistant">{message["content"]}</div>'
+                    '</div>'
+                )
 
         question = st.chat_input("Ask anything about your uploaded documents...")
 
@@ -1007,19 +970,19 @@ with assistant_tab:
             st.rerun()
 
     else:
-        st.markdown(f"""
-        <div class="empty-state">
-            <div class="icon">📄</div>
-            <div class="title">No documents yet</div>
-            <div class="subtitle">
-                Upload a PDF, DOCX, or TXT file to begin the conversation.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        render_html(
+            '<div class="empty-state">'
+            '<div class="icon">📄</div>'
+            '<div class="title">No documents yet</div>'
+            '<div class="subtitle">'
+            'Upload a PDF, DOCX, or TXT file to begin the conversation.'
+            '</div>'
+            '</div>'
+        )
 
 
 # =====================================================
-# 15. CORE VERIFY - EXTRACTION
+# 16. CORE VERIFY - EXTRACTION
 # =====================================================
 
 def extract_document_details(text):
@@ -1068,7 +1031,7 @@ def extract_document_details(text):
 
 
 # =====================================================
-# 16. CORE VERIFY - COMPARISON
+# 17. CORE VERIFY - COMPARISON
 # =====================================================
 
 def compare_documents(documents):
@@ -1115,28 +1078,28 @@ def compare_documents(documents):
 
 
 # =====================================================
-# 17. CORE VERIFY INTERFACE
+# 18. CORE VERIFY INTERFACE
 # =====================================================
 
 with verify_tab:
-    st.markdown(f"""
-    <div class="section-title">CORE Verify</div>
-    <div class="section-desc">
-        Compare information across multiple documents and detect inconsistencies.
-    </div>
-    """, unsafe_allow_html=True)
+    render_html(
+        '<div class="section-title">CORE Verify</div>'
+        '<div class="section-desc">'
+        'Compare information across multiple documents and detect inconsistencies.'
+        '</div>'
+    )
 
-    st.markdown(f"""
-    <div style="background:{accent_soft};border:1px solid rgba(249,115,22,0.25);
-                border-radius:14px;padding:14px 18px;margin-bottom:20px;
-                display:flex;align-items:center;gap:12px;">
-        <span style="font-size:20px;">💡</span>
-        <span style="font-size:13.5px;color:{text_dim};">
-            Upload up to 9 documents. CORE extracts available details
-            and identifies matching or conflicting values.
-        </span>
-    </div>
-    """, unsafe_allow_html=True)
+    render_html(
+        f'<div style="background:{accent_soft};border:1px solid rgba(249,115,22,0.25);'
+        'border-radius:14px;padding:14px 18px;margin-bottom:20px;'
+        'display:flex;align-items:center;gap:12px;">'
+        '<span style="font-size:20px;">💡</span>'
+        f'<span style="font-size:13.5px;color:{text_dim};">'
+        'Upload up to 9 documents. CORE extracts available details '
+        'and identifies matching or conflicting values.'
+        '</span>'
+        '</div>'
+    )
 
     verify_files = st.file_uploader(
         "Upload documents for verification",
@@ -1150,19 +1113,20 @@ with verify_tab:
         if len(verify_files) > 9:
             st.error("Maximum 9 documents allowed.")
         else:
-            st.markdown(f"""
-            <div style="background:{card};border:1px solid {border};
-                        border-radius:14px;padding:16px 20px;margin-bottom:16px;">
-                <div style="font-size:13px;color:{muted};font-weight:600;
-                            text-transform:uppercase;letter-spacing:1px;
-                            margin-bottom:10px;">
-                    Selected Documents ({len(verify_files)})
-                </div>
-                <div>
-                    {''.join(f'<span class="value-chip">📄 {html.escape(f.name)}</span>' for f in verify_files)}
-                </div>
-            </div>
-            """, unsafe_allow_html=True)
+            chips = "".join(
+                f'<span class="value-chip">📄 {html.escape(f.name)}</span>'
+                for f in verify_files
+            )
+            render_html(
+                f'<div style="background:{card};border:1px solid {border};'
+                'border-radius:14px;padding:16px 20px;margin-bottom:16px;">'
+                f'<div style="font-size:13px;color:{muted};font-weight:600;'
+                'text-transform:uppercase;letter-spacing:1px;margin-bottom:10px;">'
+                f'Selected Documents ({len(verify_files)})'
+                '</div>'
+                f'<div>{chips}</div>'
+                '</div>'
+            )
 
             if st.button("🚀  START VERIFICATION", use_container_width=True):
                 extracted_documents = []
@@ -1188,18 +1152,18 @@ with verify_tab:
 
 
 # =====================================================
-# 18. VERIFICATION REPORT
+# 19. VERIFICATION REPORT
 # =====================================================
 
     if st.session_state.verify_report:
-        st.markdown("<hr>", unsafe_allow_html=True)
+        render_html("<hr>")
 
-        st.markdown(f"""
-        <div class="section-title">Verification Report</div>
-        <div class="section-desc">
-            Detailed comparison across all uploaded documents.
-        </div>
-        """, unsafe_allow_html=True)
+        render_html(
+            '<div class="section-title">Verification Report</div>'
+            '<div class="section-desc">'
+            'Detailed comparison across all uploaded documents.'
+            '</div>'
+        )
 
         report = st.session_state.verify_report
 
@@ -1212,7 +1176,7 @@ with verify_tab:
         c2.metric("⚠️ Mismatch", mismatches)
         c3.metric("— No Applicable", not_applicable)
 
-        st.markdown("<div style='height: 20px;'></div>", unsafe_allow_html=True)
+        render_html("<div style='height: 20px;'></div>")
 
         for item in report:
             status_class = (
@@ -1234,43 +1198,39 @@ with verify_tab:
                 for v in item["values"]
             ) or f'<span style="color:{muted};font-size:13px;">No values available</span>'
 
-            st.markdown(f"""
-            <div class="report-field">
-                <div class="report-field-header">
-                    <div class="report-field-name">{html.escape(item["field"])}</div>
-                    <div class="status-badge {status_class}">
-                        {status_icon} {item["status"]}
-                    </div>
-                </div>
-                <div class="report-explanation">
-                    {html.escape(item["explanation"])}
-                </div>
-                <div>{values_html}</div>
-            </div>
-            """, unsafe_allow_html=True)
+            render_html(
+                '<div class="report-field">'
+                '<div class="report-field-header">'
+                f'<div class="report-field-name">{html.escape(item["field"])}</div>'
+                f'<div class="status-badge {status_class}">{status_icon} {item["status"]}</div>'
+                '</div>'
+                f'<div class="report-explanation">{html.escape(item["explanation"])}</div>'
+                f'<div>{values_html}</div>'
+                '</div>'
+            )
 
-        st.markdown("<div style='height: 20px;'></div>", unsafe_allow_html=True)
+        render_html("<div style='height: 20px;'></div>")
 
-        st.markdown(f"""
-        <div style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.3);
-                    border-radius:16px;padding:20px 24px;">
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
-                <span style="font-size:18px;">⚠️</span>
-                <span style="font-weight:800;color:{warning};font-size:14px;
-                            letter-spacing:0.5px;text-transform:uppercase;">
-                    Human Review Required
-                </span>
-            </div>
-            <div style="color:{text_dim};font-size:13.5px;line-height:1.6;">
-                CORE identifies differences in extracted document information.
-                A matching result does not establish document authenticity, identity,
-                or legal validity. OCR errors and extraction mistakes are possible.
-                All important decisions require human review.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        render_html(
+            '<div style="background:rgba(245,158,11,0.10);border:1px solid rgba(245,158,11,0.3);'
+            'border-radius:16px;padding:20px 24px;">'
+            '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">'
+            '<span style="font-size:18px;">⚠️</span>'
+            f'<span style="font-weight:800;color:{warning};font-size:14px;'
+            'letter-spacing:0.5px;text-transform:uppercase;">'
+            'Human Review Required'
+            '</span>'
+            '</div>'
+            f'<div style="color:{text_dim};font-size:13.5px;line-height:1.6;">'
+            'CORE identifies differences in extracted document information. '
+            'A matching result does not establish document authenticity, identity, '
+            'or legal validity. OCR errors and extraction mistakes are possible. '
+            'All important decisions require human review.'
+            '</div>'
+            '</div>'
+        )
 
-        st.markdown("<div style='height: 16px;'></div>", unsafe_allow_html=True)
+        render_html("<div style='height: 16px;'></div>")
 
         report_json = json.dumps(report, indent=4)
 
@@ -1284,15 +1244,15 @@ with verify_tab:
 
 
 # =====================================================
-# 19. FOOTER
+# 20. FOOTER
 # =====================================================
 
-st.markdown(f"""
-<div class="core-footer">
-    <div class="brand">CORE v3.0</div>
-    <div class="tagline">Intelligent Document Analysis Platform</div>
-    <div class="tagline" style="margin-top:6px;opacity:0.7;">
-        Designed to make document intelligence simpler.
-    </div>
-</div>
-""", unsafe_allow_html=True)
+render_html(
+    '<div class="core-footer">'
+    '<div class="brand">CORE v3.0</div>'
+    '<div class="tagline">Intelligent Document Analysis Platform</div>'
+    '<div class="tagline" style="margin-top:6px;opacity:0.7;">'
+    'Designed to make document intelligence simpler.'
+    '</div>'
+    '</div>'
+)
