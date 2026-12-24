@@ -8,8 +8,14 @@ import io
 import base64
 import html
 import difflib
+from datetime import datetime, date
 import numpy as np
 from groq import Groq
+
+try:
+    from dateutil import parser as date_parser
+except ImportError:
+    date_parser = None
 
 try:
     from docx import Document
@@ -84,23 +90,26 @@ def render_sidebar_html(markup: str):
 
 
 # =========================================================
-# THEME SYSTEM
+# THEME SYSTEM (SILVER / MONOCHROME METALLIC + ORANGE ACCENTS)
 # =========================================================
 
 DARK = st.session_state.theme == "Dark"
 
 if DARK:
     C = {
-        "bg": "#101113",
-        "panel": "#191B1F",
-        "panel2": "#202329",
-        "text": "#F5F5F2",
-        "muted": "#A4A7AE",
-        "line": "#30343B",
+        "bg": "#08090A",
+        "bg_glow": "#1A1D21",
+        "panel": "#111316",
+        "panel2": "#171A1F",
+        "text": "#F2F2F0",
+        "muted": "#8E9299",
+        "line": "#242930",
         "accent": "#FF7A1A",
         "accent2": "#FF9B4A",
-        "input": "#15171A",
-        "soft": "#2A211B",
+        "silver": "#D9DCE0",
+        "silver_dim": "#6F757E",
+        "input": "#0D0F12",
+        "soft": "#211A14",
         "success": "#39C98A",
         "danger": "#FF6868",
         "warning": "#F5A524",
@@ -108,14 +117,17 @@ if DARK:
     }
 else:
     C = {
-        "bg": "#F5F5F2",
+        "bg": "#F4F5F7",
+        "bg_glow": "#FFFFFF",
         "panel": "#FFFFFF",
-        "panel2": "#F0F1F2",
-        "text": "#191A1C",
-        "muted": "#6F737A",
-        "line": "#E2E4E7",
+        "panel2": "#ECEEF2",
+        "text": "#141619",
+        "muted": "#646973",
+        "line": "#DCE0E6",
         "accent": "#F26A13",
         "accent2": "#D95708",
+        "silver": "#2A2E35",
+        "silver_dim": "#8B919B",
         "input": "#FFFFFF",
         "soft": "#FFF0E5",
         "success": "#16885B",
@@ -127,16 +139,19 @@ else:
 
 STYLE_CSS = f"""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=Syncopate:wght@400;700&display=swap');
 
 :root {{
     --core-bg: {C['bg']};
+    --core-glow: {C['bg_glow']};
     --core-panel: {C['panel']};
     --core-panel2: {C['panel2']};
     --core-text: {C['text']};
     --core-muted: {C['muted']};
     --core-line: {C['line']};
     --core-accent: {C['accent']};
+    --core-silver: {C['silver']};
+    --core-silver-dim: {C['silver_dim']};
     --core-soft: {C['soft']};
     --core-success: {C['success']};
     --core-danger: {C['danger']};
@@ -150,19 +165,63 @@ html, body, [data-testid="stAppViewContainer"] {{
     font-family: 'DM Sans', sans-serif;
 }}
 
+/* Atmospheric dark texture / orbital halo */
+[data-testid="stAppViewContainer"]::before {{
+    content: "";
+    position: fixed;
+    inset: 0;
+    background:
+        radial-gradient(ellipse 65% 55% at 50% 42%,
+            rgba(255,255,255,0.045) 0%,
+            rgba(255,255,255,0.015) 35%,
+            transparent 70%),
+        radial-gradient(circle at 82% 18%,
+            rgba(255,122,26,0.08), transparent 45%),
+        radial-gradient(circle at 18% 85%,
+            rgba(255,255,255,0.03), transparent 50%);
+    pointer-events: none;
+    z-index: 0;
+}}
+
+/* Subtle orbital ring texture */
+[data-testid="stAppViewContainer"]::after {{
+    content: "";
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: 920px;
+    height: 920px;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.035);
+    box-shadow:
+        0 0 120px rgba(255,255,255,0.02) inset,
+        0 0 80px rgba(255,255,255,0.015);
+    pointer-events: none;
+    z-index: 0;
+    animation: slowOrbit 26s linear infinite;
+}}
+
+@keyframes slowOrbit {{
+    from {{ transform: translate(-50%, -50%) rotate(0deg); }}
+    to   {{ transform: translate(-50%, -50%) rotate(360deg); }}
+}}
+
 [data-testid="stHeader"] {{
     background: transparent;
 }}
 
 [data-testid="stSidebar"] {{
-    background: var(--core-panel);
+    background: linear-gradient(180deg, var(--core-panel), var(--core-bg));
     border-right: 1px solid var(--core-line);
 }}
 
 .block-container {{
-    padding-top: 1.5rem;
+    padding-top: 1.4rem;
     padding-bottom: 3rem;
     max-width: 1450px;
+    position: relative;
+    z-index: 1;
 }}
 
 h1, h2, h3 {{
@@ -174,81 +233,147 @@ p, label, li {{
     color: var(--core-text);
 }}
 
+/* ================= BRAND LOCKUP (matches reference image) ================= */
+
 .core-brand {{
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 16px;
     margin: 4px 0 8px 0;
 }}
 
 .core-mark {{
-    width: 54px;
-    height: 54px;
-    border-radius: 17px;
-    background: var(--core-accent);
+    width: 58px;
+    height: 58px;
+    border-radius: 16px;
+    background: linear-gradient(145deg, #262B32 0%, #0E1013 60%, #1C2026 100%);
+    border: 1px solid rgba(255,255,255,0.12);
     display: flex;
     align-items: center;
     justify-content: center;
-    box-shadow: 0 8px 26px rgba(242,106,19,.23);
+    box-shadow:
+        0 10px 30px rgba(0,0,0,.55),
+        inset 0 1px 0 rgba(255,255,255,.18);
     flex-shrink: 0;
-    transition: transform .35s cubic-bezier(.22,1,.36,1),
-                box-shadow .35s ease;
+    position: relative;
+    overflow: hidden;
+    transition: transform .4s cubic-bezier(.22,1,.36,1),
+                box-shadow .4s ease,
+                border-color .4s ease;
+}}
+
+.core-mark::before {{
+    content: "";
+    position: absolute;
+    inset: -40%;
+    background: conic-gradient(
+        from 0deg,
+        transparent 0deg,
+        rgba(255,255,255,.16) 70deg,
+        transparent 140deg,
+        rgba(255,255,255,.08) 240deg,
+        transparent 320deg
+    );
+    animation: logoSheen 7s linear infinite;
+    pointer-events: none;
+}}
+
+@keyframes logoSheen {{
+    from {{ transform: rotate(0deg); }}
+    to   {{ transform: rotate(360deg); }}
 }}
 
 .core-mark:hover {{
-    transform: translateY(-2px) rotate(-3deg) scale(1.04);
-    box-shadow: 0 14px 34px rgba(242,106,19,.35);
+    transform: translateY(-2px) scale(1.04);
+    border-color: rgba(255,255,255,.28);
+    box-shadow:
+        0 16px 38px rgba(0,0,0,.65),
+        0 0 24px rgba(255,122,26,.18),
+        inset 0 1px 0 rgba(255,255,255,.25);
+}}
+
+.core-wordmark-wrap {{
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}}
+
+.core-divider {{
+    width: 1px;
+    height: 32px;
+    background: linear-gradient(
+        to bottom,
+        transparent,
+        rgba(255,255,255,.35),
+        transparent
+    );
 }}
 
 .core-wordmark {{
-    font-family: 'Space Grotesk', sans-serif;
-    font-size: 34px;
+    font-family: 'Syncopate', 'Space Grotesk', sans-serif;
+    font-size: 28px;
     line-height: 1;
     font-weight: 700;
-    letter-spacing: -1.8px;
-    color: var(--core-text);
+    letter-spacing: 5px;
+    color: var(--core-silver);
+    text-shadow: 0 2px 14px rgba(255,255,255,.14);
+}}
+
+.core-wordmark .seg-e {{
+    display: inline-block;
+    margin-left: 2px;
+    letter-spacing: 0;
+    color: var(--core-silver);
 }}
 
 .core-subtitle {{
     color: var(--core-muted);
-    font-size: 13px;
-    margin-top: 5px;
+    font-size: 12px;
+    margin-top: 6px;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
 }}
 
 .eyebrow {{
     font-size: 11px;
-    letter-spacing: 2px;
+    letter-spacing: 2.2px;
     text-transform: uppercase;
     font-weight: 800;
-    color: var(--core-accent);
+    color: var(--core-muted);
 }}
 
+/* ================= HERO ================= */
+
 .hero {{
-    background: linear-gradient(135deg, var(--core-panel), var(--core-panel2));
+    background:
+        radial-gradient(ellipse 70% 120% at 50% 0%, rgba(255,255,255,.06), transparent 65%),
+        linear-gradient(145deg, var(--core-panel), var(--core-bg));
     border: 1px solid var(--core-line);
     border-radius: 24px;
-    padding: 26px 28px;
+    padding: 28px 30px;
     margin: 16px 0 22px 0;
     position: relative;
     overflow: hidden;
     animation: fadeSlideUp .6s cubic-bezier(.22,1,.36,1) both;
+    box-shadow: 0 14px 40px rgba(0,0,0,.32);
 }}
 
-.hero::after {{
+.hero::before {{
     content: "";
     position: absolute;
-    top: 0;
-    right: -40%;
-    width: 60%;
-    height: 100%;
-    background: radial-gradient(circle at right,
-        rgba(255,122,26,.14), transparent 65%);
+    top: -120px;
+    left: 50%;
+    width: 520px;
+    height: 260px;
+    transform: translateX(-50%);
+    background: radial-gradient(ellipse, rgba(255,255,255,.08), transparent 70%);
     pointer-events: none;
 }}
 
 .hero h1 {{
-    font-size: 30px;
-    margin: 7px 0 6px 0;
+    font-size: 31px;
+    margin: 8px 0 6px 0;
+    letter-spacing: -0.6px;
 }}
 
 .hero p {{
@@ -257,8 +382,10 @@ p, label, li {{
     font-size: 14px;
 }}
 
+/* ================= CARDS / METRICS ================= */
+
 .metric {{
-    background: var(--core-panel);
+    background: linear-gradient(160deg, var(--core-panel), var(--core-panel2));
     border: 1px solid var(--core-line);
     border-radius: 17px;
     padding: 16px 18px;
@@ -331,6 +458,8 @@ p, label, li {{
     100% {{ box-shadow: 0 0 0 0 rgba(255,122,26,0); }}
 }}
 
+/* ================= BUTTONS ================= */
+
 div.stButton > button,
 div.stDownloadButton > button {{
     position: relative;
@@ -380,7 +509,7 @@ div.stButton > button[kind="primary"]::before {{
     background: linear-gradient(
         100deg,
         transparent 0%,
-        rgba(255,255,255,.35) 50%,
+        rgba(255,255,255,.38) 50%,
         transparent 100%
     );
     transform: skewX(-20deg);
@@ -415,6 +544,8 @@ div.stDownloadButton > button:active::after {{
     transition: opacity .05s ease, transform .35s ease;
 }}
 
+/* ================= INPUTS / UPLOADER ================= */
+
 [data-testid="stTextInput"] input,
 [data-testid="stTextArea"] textarea {{
     background: var(--core-input);
@@ -422,6 +553,12 @@ div.stDownloadButton > button:active::after {{
     border: 1px solid var(--core-line);
     border-radius: 10px;
     transition: border-color .2s ease, box-shadow .2s ease;
+}}
+
+[data-testid="stTextInput"] input:focus,
+[data-testid="stTextArea"] textarea:focus {{
+    border-color: var(--core-accent);
+    box-shadow: 0 0 0 3px rgba(255,122,26,.16);
 }}
 
 [data-testid="stFileUploader"] section {{
@@ -471,6 +608,8 @@ div.stDownloadButton > button:active::after {{
     background: linear-gradient(90deg, var(--core-accent), {C['accent2']});
 }}
 
+/* ================= TOAST ================= */
+
 .core-toast {{
     position: fixed;
     bottom: 26px;
@@ -483,7 +622,7 @@ div.stDownloadButton > button:active::after {{
     color: var(--core-text);
     font-size: 13px;
     font-weight: 600;
-    box-shadow: 0 12px 32px rgba(0,0,0,.35);
+    box-shadow: 0 12px 32px rgba(0,0,0,.45);
     animation: toastIn .4s cubic-bezier(.22,1,.36,1) both,
                toastOut .4s ease 3.2s both;
 }}
@@ -497,6 +636,8 @@ div.stDownloadButton > button:active::after {{
     from {{ opacity: 1; transform: translateY(0) scale(1); }}
     to   {{ opacity: 0; transform: translateY(10px) scale(.98); }}
 }}
+
+/* ================= DIFF INSPECTOR ================= */
 
 .diff-box {{
     background: var(--core-panel2);
@@ -526,8 +667,38 @@ div.stDownloadButton > button:active::after {{
     letter-spacing: 0.5px;
 }}
 
+.diff-grid {{
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 10px;
+}}
+
+.diff-col {{
+    background: var(--core-panel);
+    border: 1px solid var(--core-line);
+    border-radius: 12px;
+    padding: 12px;
+}}
+
+.diff-col .label {{
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--core-muted);
+    font-weight: 700;
+    margin-bottom: 6px;
+}}
+
+.diff-col .value {{
+    font-size: 15px;
+    font-weight: 700;
+    word-break: break-word;
+    line-height: 1.5;
+}}
+
 .char-add {{
-    background: rgba(57,201,138,.22);
+    background: rgba(57,201,138,.24);
     color: var(--core-success);
     padding: 0 3px;
     border-radius: 4px;
@@ -535,7 +706,7 @@ div.stDownloadButton > button:active::after {{
 }}
 
 .char-del {{
-    background: rgba(255,104,104,.22);
+    background: rgba(255,104,104,.24);
     color: var(--core-danger);
     padding: 0 3px;
     border-radius: 4px;
@@ -611,18 +782,54 @@ render_html(STYLE_CSS)
 
 
 # =========================================================
-# CORE LOGO
+# CORE LOGO SVG — matches reference: thick metallic C + divider + CORE
 # =========================================================
 
-def logo_svg():
+def logo_svg(width=36):
+    """Crescent 'C' mark with metallic gradient, matching the reference image."""
     return (
-        '<svg width="34" height="34" viewBox="0 0 64 64" fill="none" '
+        f'<svg width="{width}" height="{width}" viewBox="0 0 64 64" fill="none" '
         'xmlns="http://www.w3.org/2000/svg">'
-        '<path d="M47.5 17.5C43.4 13.4 38.1 11 31.8 11C19.9 11 11 20.1 11 32'
-        'S19.9 53 31.8 53C38.1 53 43.4 50.6 47.5 46.5" '
-        'stroke="white" stroke-width="8" stroke-linecap="round"/>'
-        '<path d="M35 32H52" stroke="white" stroke-width="8" stroke-linecap="round"/>'
+        '<defs>'
+        '<linearGradient id="cGrad" x1="8" y1="8" x2="56" y2="56" '
+        'gradientUnits="userSpaceOnUse">'
+        '<stop offset="0%" stop-color="#FFFFFF"/>'
+        '<stop offset="45%" stop-color="#C9CDD3"/>'
+        '<stop offset="100%" stop-color="#7B818A"/>'
+        '</linearGradient>'
+        '</defs>'
+        '<path d="M46 14.5 C41.2 10.6 35.1 8.5 28.6 8.5 '
+        'C15.4 8.5 5.5 18.9 5.5 32 '
+        'C5.5 45.1 15.4 55.5 28.6 55.5 '
+        'C35.1 55.5 41.2 53.4 46 49.5" '
+        'stroke="url(#cGrad)" stroke-width="10.5" stroke-linecap="butt" fill="none"/>'
         '</svg>'
+    )
+
+
+def core_brand_html(subtitle="INTELLIGENT DOCUMENT AI", subtitle_extra=""):
+    """Renders the full CORE lockup: metallic C | segmented CORE wordmark."""
+    wordmark = (
+        '<div class="core-wordmark-wrap">'
+        '<div class="core-wordmark">'
+        'C<span>O</span><span>R</span>'
+        '<span class="seg-e">Ξ</span>'
+        '</div>'
+        '</div>'
+    )
+    sub = f'<div class="core-subtitle">{html.escape(subtitle)}</div>'
+    if subtitle_extra:
+        sub += f'<div class="core-subtitle" style="text-transform:none;letter-spacing:0;">{html.escape(subtitle_extra)}</div>'
+
+    return (
+        '<div class="core-brand">'
+        f'<div class="core-mark">{logo_svg(36)}</div>'
+        '<div class="core-divider"></div>'
+        '<div>'
+        f'{wordmark}'
+        f'{sub}'
+        '</div>'
+        '</div>'
     )
 
 
@@ -966,7 +1173,7 @@ def retrieve_context(query, document_texts, top_k=4):
 
 
 # =========================================================
-# CORE VERIFY v4.1 — MULTI-DOC & SINGLE-FILE MULTI-RECORD
+# CORE VERIFY v5 — DOB CANONICALIZATION + STRICT CRITICAL FIELDS
 # =========================================================
 
 VERIFY_FIELDS = [
@@ -984,6 +1191,15 @@ VERIFY_FIELDS = [
     "course",
     "roll_number",
 ]
+
+CRITICAL_FIELDS = {
+    "Date Of Birth",
+    "Document Number",
+    "Roll Number",
+    "Email",
+}
+
+DATE_FIELDS = {"Date Of Birth", "Issue Date", "Expiry Date"}
 
 
 def parse_json_response(text):
@@ -1011,6 +1227,7 @@ Read the document text and extract the requested fields.
 Return ONLY one valid JSON object.
 Use an empty string when a field is absent.
 Do not guess or invent missing values.
+For dates, preserve the format shown in the document.
 
 Required JSON keys:
 
@@ -1038,10 +1255,6 @@ Document text:
 
 
 def extract_multiple_records(doc):
-    """
-    Used when a single uploaded file contains multiple records (e.g., a student list PDF).
-    Asks the model to split it into multiple JSON objects.
-    """
     schema = {field: "" for field in VERIFY_FIELDS}
 
     prompt = f"""
@@ -1057,7 +1270,7 @@ Rules:
 - If there is only one record, return an array with one object.
 - Use empty string "" for missing fields.
 - Do not invent data.
-- Preserve names exactly as written.
+- Preserve names and dates exactly as written.
 
 Document name:
 {doc['name']}
@@ -1105,6 +1318,57 @@ Document text:
     return records
 
 
+# ---------- Canonicalization & exact DOB comparison ----------
+
+def canonical_date(value: str):
+    """Parse a date string into YYYY-MM-DD if possible, else return cleaned string."""
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+
+    # Already ISO
+    m = re.match(r"^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$", raw)
+    if m:
+        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        try:
+            return date(y, mo, d).isoformat()
+        except ValueError:
+            return raw.lower()
+
+    # DD/MM/YYYY or DD-MM-YYYY (most common in India)
+    m = re.match(r"^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$", raw)
+    if m:
+        a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        # Try day-first first (Indian/UK standard)
+        try:
+            return date(y, b, a).isoformat()
+        except ValueError:
+            try:
+                return date(y, a, b).isoformat()
+            except ValueError:
+                return raw.lower()
+
+    if date_parser is not None:
+        try:
+            dt = date_parser.parse(raw, dayfirst=True, fuzzy=True)
+            return dt.date().isoformat()
+        except Exception:
+            pass
+
+    # Fallback: numeric extraction
+    nums = re.findall(r"\d+", raw)
+    if len(nums) == 3:
+        try:
+            if len(nums[2]) == 4:
+                return date(int(nums[2]), int(nums[1]), int(nums[0])).isoformat()
+            if len(nums[0]) == 4:
+                return date(int(nums[0]), int(nums[1]), int(nums[2])).isoformat()
+        except Exception:
+            pass
+
+    return raw.lower()
+
+
 def normalize_value(value):
     value = str(value or "").strip().lower()
     value = re.sub(r"\s+", " ", value)
@@ -1112,21 +1376,109 @@ def normalize_value(value):
     return value
 
 
+def normalize_email(value):
+    return str(value or "").strip().lower()
+
+
+def normalize_doc_number(value):
+    v = str(value or "").strip().upper()
+    v = re.sub(r"\s+", "", v)
+    v = re.sub(r"[^A-Z0-9\-/]", "", v)
+    return v
+
+
 def tokenize_name(value):
     return [t for t in re.split(r"[\s.\-_]+", normalize_value(value)) if t]
 
 
-def analyze_pair(val_a: str, val_b: str):
+# ---------- Pairwise analyzer ----------
+
+def analyze_pair(field: str, val_a: str, val_b: str):
+    """
+    Compare two values for a field.
+    Returns (status, explanation, ratio)
+    status: 'exact' | 'minor' | 'mismatch' | 'partial'
+    """
+    if not str(val_a or "").strip() or not str(val_b or "").strip():
+        return ("partial", "One side is missing this field.", 0.0)
+
+    # 1. Date fields -> exact canonical date comparison
+    if field in DATE_FIELDS:
+        ca = canonical_date(val_a)
+        cb = canonical_date(val_b)
+
+        if ca == cb:
+            return (
+                "exact",
+                f"Calendar date matches exactly ({ca}).",
+                1.0,
+            )
+
+        # Detect day/month swap
+        def parts(x):
+            p = x.split("-")
+            return p if len(p) == 3 else None
+
+        pa, pb = parts(ca), parts(cb)
+        if pa and pb:
+            if pa[0] == pb[0] and pa[1] == pb[2] and pa[2] == pb[1]:
+                return (
+                    "mismatch",
+                    f"Day and month appear swapped: {val_a} ({ca}) vs {val_b} ({cb}).",
+                    0.6,
+                )
+
+        return (
+            "mismatch",
+            f"Calendar dates differ: {ca or val_a} vs {cb or val_b}.",
+            0.0,
+        )
+
+    # 2. Strict critical identifiers
+    if field == "Email":
+        ea = normalize_email(val_a)
+        eb = normalize_email(val_b)
+        if ea == eb:
+            return ("exact", "Email addresses match exactly.", 1.0)
+        ratio = difflib.SequenceMatcher(None, ea, eb, autojunk=False).ratio()
+        return (
+            "mismatch",
+            f"Email addresses differ ({ea} vs {eb}).",
+            ratio,
+        )
+
+    if field == "Document Number":
+        da = normalize_doc_number(val_a)
+        db = normalize_doc_number(val_b)
+        if da == db:
+            return ("exact", "Document numbers match after removing spaces/formatting.", 1.0)
+        ratio = difflib.SequenceMatcher(None, da, db, autojunk=False).ratio()
+        return (
+            "mismatch",
+            f"Document numbers differ: {da} vs {db}.",
+            ratio,
+        )
+
+    if field == "Roll Number":
+        ra = normalize_doc_number(val_a)
+        rb = normalize_doc_number(val_b)
+        if ra == rb:
+            return ("exact", "Roll numbers match.", 1.0)
+        ratio = difflib.SequenceMatcher(None, ra, rb, autojunk=False).ratio()
+        return (
+            "mismatch",
+            f"Roll numbers differ: {ra} vs {rb}.",
+            ratio,
+        )
+
+    # 3. General text comparison (names, addresses, etc.)
     na = normalize_value(val_a)
     nb = normalize_value(val_b)
 
-    if not na or not nb:
-        return ("partial", "One document is missing this field.", 0.0, None)
-
     if na == nb:
-        return ("exact", "Values match exactly after normalization.", 1.0, None)
+        return ("exact", "Values match after normalization.", 1.0)
 
-    ratio = difflib.SequenceMatcher(None, na, nb).ratio()
+    ratio = difflib.SequenceMatcher(None, na, nb, autojunk=False).ratio()
 
     ta, tb = tokenize_name(val_a), tokenize_name(val_b)
     set_a, set_b = set(ta), set(tb)
@@ -1147,7 +1499,7 @@ def analyze_pair(val_a: str, val_b: str):
         else:
             reasons.append(f"Token difference: removed [{removed}], added [{added}]")
         status = "minor"
-    elif len(shared) >= 1 and ratio >= 0.75:
+    elif len(shared) >= 1 and ratio >= 0.78:
         reasons.append(
             f"High character similarity ({int(ratio*100)}%) — likely spelling/format variation."
         )
@@ -1159,11 +1511,13 @@ def analyze_pair(val_a: str, val_b: str):
         status = "mismatch"
 
     explanation = " ".join(reasons) if reasons else "Values differ."
-    return (status, explanation, ratio, (val_a, val_b))
+    return (status, explanation, ratio)
 
+
+# ---------- Character diff with correct alignment ----------
 
 def inline_char_diff(a: str, b: str) -> str:
-    matcher = difflib.SequenceMatcher(None, a, b)
+    matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
     parts = []
 
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
@@ -1190,6 +1544,27 @@ def inline_char_diff(a: str, b: str) -> str:
     return "".join(parts)
 
 
+def side_by_side_diff_html(label_a: str, val_a: str, label_b: str, val_b: str) -> str:
+    """Aligned side-by-side diff view with character highlights."""
+    diff_a = inline_char_diff(val_a, val_b)
+    diff_b = inline_char_diff(val_b, val_a)
+
+    return (
+        '<div class="diff-grid">'
+        '<div class="diff-col">'
+        f'<div class="label">📄 {html.escape(label_a)}</div>'
+        f'<div class="value">{diff_a}</div>'
+        '</div>'
+        '<div class="diff-col">'
+        f'<div class="label">📄 {html.escape(label_b)}</div>'
+        f'<div class="value">{diff_b}</div>'
+        '</div>'
+        '</div>'
+    )
+
+
+# ---------- Full record comparison ----------
+
 def compare_records(extracted_map, authority_doc=None):
     if len(extracted_map) < 2:
         raise ValueError("At least two records/documents are required to compare.")
@@ -1197,6 +1572,8 @@ def compare_records(extracted_map, authority_doc=None):
     rows = []
 
     for field in VERIFY_FIELDS:
+        display_field = field.replace("_", " ").title()
+
         values = [
             (doc_name, details.get(field, "").strip())
             for doc_name, details in extracted_map.items()
@@ -1206,7 +1583,9 @@ def compare_records(extracted_map, authority_doc=None):
 
         if not present:
             rows.append({
-                "Field": field.replace("_", " ").title(),
+                "Field": display_field,
+                "Key": field,
+                "Critical": display_field in CRITICAL_FIELDS,
                 "Status": "no_applicable",
                 "Values": values,
                 "Explanation": "No document contains this field.",
@@ -1216,8 +1595,19 @@ def compare_records(extracted_map, authority_doc=None):
             continue
 
         if len(present) < len(values):
-            norm_vals = {normalize_value(v) for _, v in present}
-            if len(norm_vals) == 1:
+            # Some documents missing this field
+            canon = set()
+            for _, v in present:
+                if display_field in DATE_FIELDS:
+                    canon.add(canonical_date(v))
+                elif field == "email":
+                    canon.add(normalize_email(v))
+                elif field in ("document_number", "roll_number"):
+                    canon.add(normalize_doc_number(v))
+                else:
+                    canon.add(normalize_value(v))
+
+            if len(canon) == 1:
                 status = "partial"
                 explanation = (
                     f"Present in {len(present)} of {len(values)} records/documents with the same value. "
@@ -1227,30 +1617,26 @@ def compare_records(extracted_map, authority_doc=None):
                 status = "mismatch"
                 explanation = (
                     f"Present in {len(present)} of {len(values)} records/documents, "
-                    "and the values themselves differ."
+                    "and the present values differ."
                 )
         else:
-            unique_norm = {normalize_value(v) for _, v in present}
+            # All documents have a value
+            base_doc, base_val = present[0]
+            worst = "exact"
+            explanations = []
 
-            if len(unique_norm) == 1:
-                status = "exact"
-                explanation = "All records contain the same value."
-            else:
-                base_doc, base_val = present[0]
-                worst_status = "exact"
-                explanations = []
+            for other_doc, other_val in present[1:]:
+                s, exp, _ = analyze_pair(display_field, base_val, other_val)
+                explanations.append(f"{base_doc} vs {other_doc}: {exp}")
+                if s == "mismatch":
+                    worst = "mismatch"
+                elif s == "minor" and worst == "exact":
+                    worst = "minor"
 
-                for other_doc, other_val in present[1:]:
-                    s, exp, _, _ = analyze_pair(base_val, other_val)
-                    if s == "mismatch":
-                        worst_status = "mismatch"
-                    elif s == "minor" and worst_status == "exact":
-                        worst_status = "minor"
-                    explanations.append(f"{base_doc} vs {other_doc}: {exp}")
+            status = worst
+            explanation = " | ".join(explanations)
 
-                status = worst_status
-                explanation = " | ".join(explanations)
-
+        # Authority comparison
         authority_value = None
         authority_status = None
 
@@ -1263,7 +1649,7 @@ def compare_records(extracted_map, authority_doc=None):
                 ]
                 worst = "exact"
                 for _, val in others:
-                    s, _, _, _ = analyze_pair(authority_value, val)
+                    s, _, _ = analyze_pair(display_field, authority_value, val)
                     if s == "mismatch":
                         worst = "mismatch"
                         break
@@ -1274,7 +1660,9 @@ def compare_records(extracted_map, authority_doc=None):
                 authority_status = "missing_in_authority"
 
         rows.append({
-            "Field": field.replace("_", " ").title(),
+            "Field": display_field,
+            "Key": field,
+            "Critical": display_field in CRITICAL_FIELDS,
             "Status": status,
             "Values": values,
             "Explanation": explanation,
@@ -1286,19 +1674,43 @@ def compare_records(extracted_map, authority_doc=None):
 
 
 # =========================================================
+# CALLBACKS FOR INSPECTOR DECISIONS (fixes state overwrite)
+# =========================================================
+
+def set_decision(field, decision):
+    current = st.session_state.verify_decisions.get(field, {})
+    st.session_state.verify_decisions[field] = {
+        "decision": decision,
+        "note": current.get("note", ""),
+    }
+    label = {
+        "accepted": f"Marked '{field}' as accepted.",
+        "flagged": f"Flagged '{field}' for review.",
+        "rejected": f"Rejected '{field}' as discrepancy.",
+    }.get(decision, f"Updated '{field}'.")
+    st.session_state.toast_message = label
+
+
+def update_note(field, value):
+    current = st.session_state.verify_decisions.get(field, {})
+    st.session_state.verify_decisions[field] = {
+        "decision": current.get("decision", ""),
+        "note": value,
+    }
+
+
+def clear_decision(field):
+    if field in st.session_state.verify_decisions:
+        del st.session_state.verify_decisions[field]
+    st.session_state.toast_message = f"Cleared decision for '{field}'."
+
+
+# =========================================================
 # SIDEBAR
 # =========================================================
 
 with st.sidebar:
-    render_sidebar_html(
-        '<div class="core-brand">'
-        f'<div class="core-mark">{logo_svg()}</div>'
-        '<div>'
-        '<div class="core-wordmark">CORE</div>'
-        '<div class="core-subtitle">INTELLIGENT DOCUMENT AI</div>'
-        '</div>'
-        '</div>'
-    )
+    render_sidebar_html(core_brand_html())
 
     st.markdown("---")
 
@@ -1383,7 +1795,7 @@ with st.sidebar:
             st.caption("• " + doc_name)
 
     st.markdown("---")
-    st.caption("CORE v4.1  •  OCR + Multi-Record Verify")
+    st.caption("CORE v5.0  •  Metallic Edition")
 
 
 # =========================================================
@@ -1391,21 +1803,17 @@ with st.sidebar:
 # =========================================================
 
 render_html(
-    '<div class="core-brand">'
-    f'<div class="core-mark">{logo_svg()}</div>'
-    '<div>'
-    '<div class="core-wordmark">CORE</div>'
-    '<div class="core-subtitle">'
-    'Understand documents. Find answers. Verify details.'
-    '</div>'
-    '</div>'
-    '</div>'
-    '<div class="hero">'
+    core_brand_html(
+        subtitle="INTELLIGENT DOCUMENT AI",
+        subtitle_extra="Understand documents. Find answers. Verify details.",
+    )
+    + '<div class="hero">'
     '<div class="eyebrow">DOCUMENT INTELLIGENCE PLATFORM</div>'
     '<h1>Clarity at the core.</h1>'
     '<p>'
     'One workspace for document conversations, '
-    'OCR, discrepancy detection and human-in-the-loop verification.'
+    'OCR, exact DOB checks, strict critical-field mismatches '
+    'and human-in-the-loop verification.'
     '</p>'
     '</div>'
 )
@@ -1547,7 +1955,7 @@ USER QUESTION:
 
 
 # =========================================================
-# CORE VERIFY v4.1
+# CORE VERIFY v5
 # =========================================================
 
 with verify_tab:
@@ -1556,9 +1964,9 @@ with verify_tab:
     render_html(
         '<p class="muted">'
         'Upload <b>two or more documents</b> to compare them side by side, '
-        'or upload <b>one PDF/Image that contains multiple student records</b> '
-        'and CORE will split the records and compare them against each other. '
-        'Detects exact matches, minor spelling/initial variations and critical mismatches.'
+        'or upload <b>one PDF/Image containing multiple student records</b> '
+        'and CORE will split and compare them. '
+        'DOB is compared as exact calendar dates; critical identifiers use strict mismatch rules.'
         '</p>'
     )
 
@@ -1586,8 +1994,7 @@ with verify_tab:
                 "Authoritative document (source of truth)",
                 ["None — compare all equally"] + file_names,
                 index=0,
-                help="Values from other documents will be compared against this document. "
-                     "Example: choose the Birth Certificate or Passport as the source of truth.",
+                help="Values from other documents are compared against this document.",
             )
             if authority_choice != "None — compare all equally":
                 authority_doc = authority_choice
@@ -1697,21 +2104,11 @@ with verify_tab:
 
         st.markdown("#### Verification summary")
 
-        exact_count = sum(
-            1 for row in report["comparison"] if row["Status"] == "exact"
-        )
-        minor_count = sum(
-            1 for row in report["comparison"] if row["Status"] == "minor"
-        )
-        mismatch_count = sum(
-            1 for row in report["comparison"] if row["Status"] == "mismatch"
-        )
-        partial_count = sum(
-            1 for row in report["comparison"] if row["Status"] == "partial"
-        )
-        na_count = sum(
-            1 for row in report["comparison"] if row["Status"] == "no_applicable"
-        )
+        exact_count = sum(1 for r in report["comparison"] if r["Status"] == "exact")
+        minor_count = sum(1 for r in report["comparison"] if r["Status"] == "minor")
+        mismatch_count = sum(1 for r in report["comparison"] if r["Status"] == "mismatch")
+        partial_count = sum(1 for r in report["comparison"] if r["Status"] == "partial")
+        na_count = sum(1 for r in report["comparison"] if r["Status"] == "no_applicable")
 
         a, b, c, d = st.columns(4)
 
@@ -1746,6 +2143,52 @@ with verify_tab:
 
         st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
 
+        # LIVE decision counters
+        decisions = st.session_state.verify_decisions
+        accepted = sum(1 for v in decisions.values() if v.get("decision") == "accepted")
+        flagged = sum(1 for v in decisions.values() if v.get("decision") == "flagged")
+        rejected = sum(1 for v in decisions.values() if v.get("decision") == "rejected")
+
+        flagged_fields = [
+            r["Field"] for r in report["comparison"]
+            if r["Status"] in ("minor", "mismatch", "partial")
+        ]
+        pending = max(0, len(flagged_fields) - len(decisions))
+
+        st.markdown("##### Live inspector counters")
+        h1, h2, h3, h4 = st.columns(4)
+
+        with h1:
+            render_html(
+                '<div class="metric">'
+                '<div class="metric-label">Accepted</div>'
+                f'<div class="metric-value" style="color:{C["success"]}">{accepted}</div>'
+                '</div>'
+            )
+        with h2:
+            render_html(
+                '<div class="metric">'
+                '<div class="metric-label">Flagged</div>'
+                f'<div class="metric-value" style="color:{C["warning"]}">{flagged}</div>'
+                '</div>'
+            )
+        with h3:
+            render_html(
+                '<div class="metric">'
+                '<div class="metric-label">Rejected</div>'
+                f'<div class="metric-value" style="color:{C["danger"]}">{rejected}</div>'
+                '</div>'
+            )
+        with h4:
+            render_html(
+                '<div class="metric">'
+                '<div class="metric-label">Pending</div>'
+                f'<div class="metric-value">{pending}</div>'
+                '</div>'
+            )
+
+        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+
         def status_label(status):
             return {
                 "exact": ("Exact Match", "exact", "✓"),
@@ -1758,16 +2201,23 @@ with verify_tab:
         for idx, row in enumerate(report["comparison"]):
             field = row["Field"]
             status = row["Status"]
+            is_critical = row.get("Critical", False)
             label, badge_class, icon = status_label(status)
 
             expanded_default = status in ("mismatch", "minor")
 
+            crit_tag = "  ·  CRITICAL" if is_critical else ""
+
             with st.expander(
-                f"{icon}  {field}  ·  {label}",
+                f"{icon}  {field}{crit_tag}  ·  {label}",
                 expanded=expanded_default,
             ):
                 render_html(
                     f'<span class="badge {badge_class}">{icon} {html.escape(label)}</span>'
+                    + (
+                        ' <span class="badge mismatch" style="margin-left:8px;">CRITICAL FIELD</span>'
+                        if is_critical else ""
+                    )
                 )
 
                 if report.get("authority_document"):
@@ -1805,9 +2255,9 @@ with verify_tab:
                         '</div>'
                     )
 
+                # Side-by-side aligned character diff
                 if status in ("minor", "mismatch"):
-                    present = [(name, val) for name, val in values if val]
-
+                    present = [(n, v) for n, v in values if v]
                     if len(present) >= 2:
                         if report.get("authority_document"):
                             auth_val = row.get("AuthorityValue") or ""
@@ -1816,31 +2266,24 @@ with verify_tab:
                                 (n, v) for n, v in present
                                 if n != base_name and v
                             ]
-
                             for other_name, other_val in others:
-                                diff_html = inline_char_diff(auth_val, other_val)
                                 render_html(
                                     '<div class="diff-box">'
-                                    f'<div class="eyebrow">'
-                                    f'CHARACTER DIFF: {html.escape(base_name)} → {html.escape(other_name)}'
+                                    f'<div class="eyebrow">ALIGNED DIFF: '
+                                    f'{html.escape(base_name)} ↔ {html.escape(other_name)}'
                                     f'</div>'
-                                    f'<div style="margin-top:8px;font-size:15px;">'
-                                    f'{diff_html}'
-                                    f'</div>'
+                                    f'{side_by_side_diff_html(base_name, auth_val, other_name, other_val)}'
                                     '</div>'
                                 )
                         else:
                             base_name, base_val = present[0]
                             for other_name, other_val in present[1:]:
-                                diff_html = inline_char_diff(base_val, other_val)
                                 render_html(
                                     '<div class="diff-box">'
-                                    f'<div class="eyebrow">'
-                                    f'CHARACTER DIFF: {html.escape(base_name)} → {html.escape(other_name)}'
+                                    f'<div class="eyebrow">ALIGNED DIFF: '
+                                    f'{html.escape(base_name)} ↔ {html.escape(other_name)}'
                                     f'</div>'
-                                    f'<div style="margin-top:8px;font-size:15px;">'
-                                    f'{diff_html}'
-                                    f'</div>'
+                                    f'{side_by_side_diff_html(base_name, base_val, other_name, other_val)}'
                                     '</div>'
                                 )
 
@@ -1854,6 +2297,7 @@ with verify_tab:
                         '</div>'
                     )
 
+                # Inspector decision controls
                 if status in ("minor", "mismatch", "partial"):
                     render_html(
                         '<div style="margin-top:14px;">'
@@ -1861,68 +2305,45 @@ with verify_tab:
                         '</div>'
                     )
 
-                    key_prefix = f"dec_{idx}_{field}"
                     current = st.session_state.verify_decisions.get(field, {})
 
                     c1, c2, c3 = st.columns(3)
 
                     with c1:
-                        if st.button(
+                        st.button(
                             "✅ Accept as Valid",
-                            key=f"{key_prefix}_accept",
+                            key=f"dec_{idx}_{field}_accept",
                             use_container_width=True,
-                        ):
-                            st.session_state.verify_decisions[field] = {
-                                "decision": "accepted",
-                                "note": current.get("note", ""),
-                            }
-                            st.session_state.toast_message = (
-                                f"Marked '{field}' as accepted."
-                            )
-                            st.rerun()
+                            on_click=set_decision,
+                            args=(field, "accepted"),
+                        )
 
                     with c2:
-                        if st.button(
+                        st.button(
                             "⚠️ Flag for Review",
-                            key=f"{key_prefix}_flag",
+                            key=f"dec_{idx}_{field}_flag",
                             use_container_width=True,
-                        ):
-                            st.session_state.verify_decisions[field] = {
-                                "decision": "flagged",
-                                "note": current.get("note", ""),
-                            }
-                            st.session_state.toast_message = (
-                                f"Flagged '{field}' for review."
-                            )
-                            st.rerun()
+                            on_click=set_decision,
+                            args=(field, "flagged"),
+                        )
 
                     with c3:
-                        if st.button(
+                        st.button(
                             "❌ Reject / Discrepancy",
-                            key=f"{key_prefix}_reject",
+                            key=f"dec_{idx}_{field}_reject",
                             use_container_width=True,
-                        ):
-                            st.session_state.verify_decisions[field] = {
-                                "decision": "rejected",
-                                "note": current.get("note", ""),
-                            }
-                            st.session_state.toast_message = (
-                                f"Rejected '{field}' as a discrepancy."
-                            )
-                            st.rerun()
+                            on_click=set_decision,
+                            args=(field, "rejected"),
+                        )
 
-                    note = st.text_input(
+                    st.text_input(
                         "Inspector note (optional)",
                         value=current.get("note", ""),
-                        key=f"{key_prefix}_note",
-                        placeholder="e.g., '.s' is a legitimate surname initial. Verified against birth certificate.",
+                        key=f"note_{idx}_{field}",
+                        placeholder="e.g., '.s' is a legitimate surname initial.",
+                        on_change=update_note,
+                        args=(field, st.session_state.get(f"note_{idx}_{field}", "")),
                     )
-
-                    if note != current.get("note", ""):
-                        st.session_state.verify_decisions[field] = {
-                            "decision": current.get("decision", ""),
-                            "note": note,
-                        }
 
                     if current.get("decision"):
                         decision_text = {
@@ -1937,57 +2358,18 @@ with verify_tab:
                             f'</div>'
                         )
 
-        st.markdown("---")
-        st.markdown("#### Human-in-the-loop summary")
-
-        decisions = st.session_state.verify_decisions
-
-        accepted = sum(
-            1 for d in decisions.values() if d.get("decision") == "accepted"
-        )
-        flagged = sum(
-            1 for d in decisions.values() if d.get("decision") == "flagged"
-        )
-        rejected = sum(
-            1 for d in decisions.values() if d.get("decision") == "rejected"
-        )
-        pending = len(report["comparison"]) - len(decisions)
-
-        h1, h2, h3, h4 = st.columns(4)
-
-        with h1:
-            render_html(
-                '<div class="metric">'
-                '<div class="metric-label">Accepted</div>'
-                f'<div class="metric-value" style="color:{C["success"]}">{accepted}</div>'
-                '</div>'
-            )
-        with h2:
-            render_html(
-                '<div class="metric">'
-                '<div class="metric-label">Flagged</div>'
-                f'<div class="metric-value" style="color:{C["warning"]}">{flagged}</div>'
-                '</div>'
-            )
-        with h3:
-            render_html(
-                '<div class="metric">'
-                '<div class="metric-label">Rejected</div>'
-                f'<div class="metric-value" style="color:{C["danger"]}">{rejected}</div>'
-                '</div>'
-            )
-        with h4:
-            render_html(
-                '<div class="metric">'
-                '<div class="metric-label">Pending</div>'
-                f'<div class="metric-value">{pending}</div>'
-                '</div>'
-            )
+                        if st.button(
+                            "↺ Clear decision",
+                            key=f"clear_{idx}_{field}",
+                            on_click=clear_decision,
+                            args=(field,),
+                        ):
+                            pass
 
         st.warning(report["disclaimer"])
 
         export_report = dict(report)
-        export_report["inspector_decisions"] = decisions
+        export_report["inspector_decisions"] = st.session_state.verify_decisions
 
         report_json = json.dumps(
             export_report, indent=2, ensure_ascii=False
@@ -2030,9 +2412,9 @@ with about_tab:
             '<div class="eyebrow">02 / DISCREPANCY INSPECTOR</div>'
             '<h3>CORE Verify</h3>'
             '<p class="muted">'
-            'Works in two modes: compare multiple documents against each other, '
-            'or upload one student-list PDF and compare all records inside it. '
-            'Shows character-level diffs and lets a human inspector accept, flag or reject findings.'
+            'Compares multiple documents or multi-record single files. '
+            'DOB is checked as exact calendar dates, critical identifiers use strict mismatch rules, '
+            'character diffs are aligned side by side, and inspector decisions update counters live.'
             '</p>'
             '</div>'
         )
@@ -2053,8 +2435,7 @@ st.markdown("---")
 
 render_html(
     f'<p style="text-align:center;color:{C["muted"]};font-size:12px">'
-    'CORE  •  Intelligent Document AI  •  '
-    'Powered by Streamlit, Groq and semantic retrieval'
+    'CORE  •  Intelligent Document AI  •  Metallic Edition v5.0'
     '</p>'
 )
 
