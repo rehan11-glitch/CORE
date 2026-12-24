@@ -52,8 +52,8 @@ DEFAULTS = {
     "messages": [],
     "documents": {},
     "verify_report": None,
-    "verify_decisions": {},      # key: f"{field}::{doc_name}" -> decision dict
-    "verify_authority": None,    # name of authoritative document
+    "verify_decisions": {},
+    "verify_authority": None,
     "manual_api_key": "",
     "toast_message": "",
 }
@@ -498,21 +498,12 @@ div.stDownloadButton > button:active::after {{
     to   {{ opacity: 0; transform: translateY(10px) scale(.98); }}
 }}
 
-/* ---------- DIFF INSPECTOR STYLES ---------- */
-
 .diff-box {{
     background: var(--core-panel2);
     border: 1px solid var(--core-line);
     border-radius: 14px;
     padding: 16px;
     margin: 10px 0;
-}}
-
-.diff-values {{
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 10px;
 }}
 
 .diff-chip {{
@@ -745,7 +736,6 @@ OCR_PROMPT = (
 
 
 def ocr_image_bytes(image_bytes: bytes, mime_type: str) -> str:
-    # Try local Tesseract first to avoid vision quota issues
     if pytesseract is not None and Image is not None:
         try:
             img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
@@ -755,7 +745,6 @@ def ocr_image_bytes(image_bytes: bytes, mime_type: str) -> str:
         except Exception:
             pass
 
-    # Fallback to Groq Vision
     try:
         vision_bytes = image_bytes
         vision_mime = mime_type
@@ -977,7 +966,7 @@ def retrieve_context(query, document_texts, top_k=4):
 
 
 # =========================================================
-# CORE VERIFY v4 — DIFFERENCE INSPECTION ENGINE
+# CORE VERIFY v4.1 — MULTI-DOC & SINGLE-FILE MULTI-RECORD
 # =========================================================
 
 VERIFY_FIELDS = [
@@ -990,6 +979,10 @@ VERIFY_FIELDS = [
     "gender",
     "issue_date",
     "expiry_date",
+    "father_name",
+    "mother_name",
+    "course",
+    "roll_number",
 ]
 
 
@@ -1009,7 +1002,7 @@ def parse_json_response(text):
         return json.loads(match.group(0))
 
 
-def extract_document_fields(doc):
+def extract_single_document_fields(doc):
     schema = {field: "" for field in VERIFY_FIELDS}
 
     prompt = f"""
@@ -1044,6 +1037,74 @@ Document text:
     }
 
 
+def extract_multiple_records(doc):
+    """
+    Used when a single uploaded file contains multiple records (e.g., a student list PDF).
+    Asks the model to split it into multiple JSON objects.
+    """
+    schema = {field: "" for field in VERIFY_FIELDS}
+
+    prompt = f"""
+The document below may contain multiple student/person records.
+
+Extract EVERY distinct record into a JSON array.
+
+Each record must be one valid JSON object with these keys:
+{json.dumps(schema)}
+
+Rules:
+- Return ONLY a JSON array.
+- If there is only one record, return an array with one object.
+- Use empty string "" for missing fields.
+- Do not invent data.
+- Preserve names exactly as written.
+
+Document name:
+{doc['name']}
+
+Document text:
+
+{doc['text'][:18000]}
+"""
+
+    response = ask_groq(
+        prompt,
+        "You are a careful document data extraction system. Return a valid JSON array only.",
+    )
+
+    data = parse_json_response(response)
+
+    if isinstance(data, dict):
+        data = [data]
+
+    if not isinstance(data, list):
+        raise ValueError("Could not extract multiple records from the file.")
+
+    records = []
+    for idx, item in enumerate(data, start=1):
+        if not isinstance(item, dict):
+            continue
+
+        cleaned = {
+            field: str(item.get(field, "") or "").strip()
+            for field in VERIFY_FIELDS
+        }
+
+        label = cleaned.get("full_name") or cleaned.get("roll_number") or f"Record {idx}"
+        records.append({
+            "name": f"{doc['name']} — {label}",
+            "fields": cleaned,
+        })
+
+    if len(records) < 2:
+        raise ValueError(
+            "Only one record was found in the single document. "
+            "Upload another document or a file with multiple student records."
+        )
+
+    return records
+
+
 def normalize_value(value):
     value = str(value or "").strip().lower()
     value = re.sub(r"\s+", " ", value)
@@ -1056,10 +1117,6 @@ def tokenize_name(value):
 
 
 def analyze_pair(val_a: str, val_b: str):
-    """
-    Compare two field values and return (status, explanation, similarity, diff_html).
-    status: 'exact' | 'minor' | 'mismatch'
-    """
     na = normalize_value(val_a)
     nb = normalize_value(val_b)
 
@@ -1069,10 +1126,8 @@ def analyze_pair(val_a: str, val_b: str):
     if na == nb:
         return ("exact", "Values match exactly after normalization.", 1.0, None)
 
-    # Character-level similarity
     ratio = difflib.SequenceMatcher(None, na, nb).ratio()
 
-    # Token analysis
     ta, tb = tokenize_name(val_a), tokenize_name(val_b)
     set_a, set_b = set(ta), set(tb)
 
@@ -1082,22 +1137,17 @@ def analyze_pair(val_a: str, val_b: str):
 
     reasons = []
 
-    if shared and len(shared) == min(len(set_a), len(set_b)) and shared:
-        # One is a subset of the other, or differs only by suffix/initial
-        if only_a or only_b:
-            added = ", ".join(sorted(only_b))
-            removed = ", ".join(sorted(only_a))
-            if added and not removed:
-                reasons.append(f"Extra token/suffix added: '{added}'")
-            elif removed and not added:
-                reasons.append(f"Token/suffix missing: '{removed}'")
-            else:
-                reasons.append(f"Token difference: removed [{removed}], added [{added}]")
-            status = "minor"
+    if shared and len(shared) == min(len(set_a), len(set_b)):
+        added = ", ".join(sorted(only_b))
+        removed = ", ".join(sorted(only_a))
+        if added and not removed:
+            reasons.append(f"Extra token/suffix added: '{added}'")
+        elif removed and not added:
+            reasons.append(f"Token/suffix missing: '{removed}'")
         else:
-            status = "minor"
+            reasons.append(f"Token difference: removed [{removed}], added [{added}]")
+        status = "minor"
     elif len(shared) >= 1 and ratio >= 0.75:
-        # Typo / spelling variation
         reasons.append(
             f"High character similarity ({int(ratio*100)}%) — likely spelling/format variation."
         )
@@ -1109,15 +1159,10 @@ def analyze_pair(val_a: str, val_b: str):
         status = "mismatch"
 
     explanation = " ".join(reasons) if reasons else "Values differ."
-
     return (status, explanation, ratio, (val_a, val_b))
 
 
 def inline_char_diff(a: str, b: str) -> str:
-    """
-    Produce an HTML inline diff between two strings.
-    Deleted chars in red (strikethrough), added chars in green.
-    """
     matcher = difflib.SequenceMatcher(None, a, b)
     parts = []
 
@@ -1145,26 +1190,16 @@ def inline_char_diff(a: str, b: str) -> str:
     return "".join(parts)
 
 
-def compare_documents(extracted, authority_doc=None):
-    """
-    Compare all documents per field.
-    Returns rows with:
-    - Field
-    - Status: exact | minor | mismatch | partial | no_applicable
-    - Values: [(doc, value)]
-    - Explanation
-    - AuthorityValue (if authority_doc set)
-    - AuthorityStatus (comparison vs authority)
-    """
-    if len(extracted) < 2:
-        raise ValueError("Upload at least two documents to compare.")
+def compare_records(extracted_map, authority_doc=None):
+    if len(extracted_map) < 2:
+        raise ValueError("At least two records/documents are required to compare.")
 
     rows = []
 
     for field in VERIFY_FIELDS:
         values = [
             (doc_name, details.get(field, "").strip())
-            for doc_name, details in extracted.items()
+            for doc_name, details in extracted_map.items()
         ]
 
         present = [(name, value) for name, value in values if value]
@@ -1177,34 +1212,30 @@ def compare_documents(extracted, authority_doc=None):
                 "Explanation": "No document contains this field.",
                 "AuthorityValue": None,
                 "AuthorityStatus": None,
-                "PairInfo": None,
             })
             continue
 
         if len(present) < len(values):
-            # Some docs missing this field
             norm_vals = {normalize_value(v) for _, v in present}
             if len(norm_vals) == 1:
                 status = "partial"
                 explanation = (
-                    f"Present in {len(present)} of {len(values)} documents with the same value. "
-                    "Some documents do not contain this field."
+                    f"Present in {len(present)} of {len(values)} records/documents with the same value. "
+                    "Some records do not contain this field."
                 )
             else:
                 status = "mismatch"
                 explanation = (
-                    f"Present in {len(present)} of {len(values)} documents, "
+                    f"Present in {len(present)} of {len(values)} records/documents, "
                     "and the values themselves differ."
                 )
         else:
-            # All documents have a value — compare pairwise
             unique_norm = {normalize_value(v) for _, v in present}
 
             if len(unique_norm) == 1:
                 status = "exact"
-                explanation = "All documents contain the same value."
+                explanation = "All records contain the same value."
             else:
-                # Analyze pairwise against first / authority
                 base_doc, base_val = present[0]
                 worst_status = "exact"
                 explanations = []
@@ -1220,15 +1251,13 @@ def compare_documents(extracted, authority_doc=None):
                 status = worst_status
                 explanation = " | ".join(explanations)
 
-        # Authority comparison
         authority_value = None
         authority_status = None
 
-        if authority_doc and authority_doc in extracted:
-            authority_value = extracted[authority_doc].get(field, "").strip()
+        if authority_doc and authority_doc in extracted_map:
+            authority_value = extracted_map[authority_doc].get(field, "").strip()
 
             if authority_value:
-                auth_norm = normalize_value(authority_value)
                 others = [
                     (name, val) for name, val in present if name != authority_doc
                 ]
@@ -1251,7 +1280,6 @@ def compare_documents(extracted, authority_doc=None):
             "Explanation": explanation,
             "AuthorityValue": authority_value,
             "AuthorityStatus": authority_status,
-            "PairInfo": None,
         })
 
     return rows
@@ -1355,7 +1383,7 @@ with st.sidebar:
             st.caption("• " + doc_name)
 
     st.markdown("---")
-    st.caption("CORE v4.0  •  OCR + Vision + Difference Inspector")
+    st.caption("CORE v4.1  •  OCR + Multi-Record Verify")
 
 
 # =========================================================
@@ -1519,40 +1547,50 @@ USER QUESTION:
 
 
 # =========================================================
-# CORE VERIFY v4
+# CORE VERIFY v4.1
 # =========================================================
 
 with verify_tab:
-    st.markdown("### Cross-document discrepancy inspector")
+    st.markdown("### Cross-document & multi-record discrepancy inspector")
 
     render_html(
         '<p class="muted">'
-        'CORE extracts identity and document fields from multiple files, '
-        'detects exact matches, minor spelling/initial variations and critical mismatches, '
-        'and lets you inspect each difference and confirm whether it is acceptable.'
+        'Upload <b>two or more documents</b> to compare them side by side, '
+        'or upload <b>one PDF/Image that contains multiple student records</b> '
+        'and CORE will split the records and compare them against each other. '
+        'Detects exact matches, minor spelling/initial variations and critical mismatches.'
         '</p>'
     )
 
     verify_files = st.file_uploader(
-        "Upload two or more documents to compare",
+        "Upload document(s) to compare",
         type=["pdf", "docx", "txt", "jpg", "jpeg", "png"],
         accept_multiple_files=True,
         key="verify_uploads",
     )
 
-    # Step 1: Authority selection
+    mode = None
     authority_doc = None
-    if verify_files and len(verify_files) >= 2:
-        file_names = [f.name for f in verify_files]
-        authority_choice = st.selectbox(
-            "Authoritative document (source of truth)",
-            ["None — compare all equally"] + file_names,
-            index=0,
-            help="Values from other documents will be compared against this document. "
-                 "Example: choose the Birth Certificate or Passport as the source of truth.",
-        )
-        if authority_choice != "None — compare all equally":
-            authority_doc = authority_choice
+
+    if verify_files:
+        if len(verify_files) == 1:
+            mode = "single_file_records"
+            st.info(
+                "1 file selected. CORE will extract every student/person record "
+                "inside this file and compare them against each other."
+            )
+        else:
+            mode = "multi_file"
+            file_names = [f.name for f in verify_files]
+            authority_choice = st.selectbox(
+                "Authoritative document (source of truth)",
+                ["None — compare all equally"] + file_names,
+                index=0,
+                help="Values from other documents will be compared against this document. "
+                     "Example: choose the Birth Certificate or Passport as the source of truth.",
+            )
+            if authority_choice != "None — compare all equally":
+                authority_doc = authority_choice
 
     verify_col1, verify_col2 = st.columns([1, 2])
 
@@ -1561,7 +1599,7 @@ with verify_tab:
             "Run CORE VERIFY",
             type="primary",
             use_container_width=True,
-            disabled=(not verify_files or len(verify_files) < 2),
+            disabled=(not verify_files),
         )
 
     with verify_col2:
@@ -1570,8 +1608,11 @@ with verify_tab:
             "Scanned files are OCR’d automatically."
         )
 
-    if verify_files and len(verify_files) < 2:
-        st.info("Upload at least two documents to compare.")
+    if not verify_files:
+        st.info(
+            "Upload at least one file. If it contains multiple records (e.g. a student list), "
+            "CORE will compare them. Otherwise upload two or more documents."
+        )
 
     if run_verify:
         try:
@@ -1580,25 +1621,38 @@ with verify_tab:
                 for file in verify_files:
                     file_docs.append(extract_document(file))
 
-            extracted = {}
+            extracted_map = {}
             progress = st.progress(0, text="Starting field extraction...")
 
-            for index, doc in enumerate(file_docs):
-                progress.progress(
-                    (index + 1) / len(file_docs),
-                    text=f"Analysing {doc['name']}...",
-                )
-                extracted[doc["name"]] = extract_document_fields(doc)
+            if mode == "single_file_records":
+                doc = file_docs[0]
+                progress.progress(30, text=f"Splitting records inside {doc['name']}...")
+                records = extract_multiple_records(doc)
+
+                for rec in records:
+                    extracted_map[rec["name"]] = rec["fields"]
+
+                progress.progress(100, text="Records extracted.")
+                authority_doc = None
+
+            else:
+                for index, doc in enumerate(file_docs):
+                    progress.progress(
+                        (index + 1) / len(file_docs),
+                        text=f"Analysing {doc['name']}...",
+                    )
+                    extracted_map[doc["name"]] = extract_single_document_fields(doc)
 
             progress.empty()
 
-            comparison = compare_documents(extracted, authority_doc)
+            comparison = compare_records(extracted_map, authority_doc)
 
             report = {
-                "documents": list(extracted.keys()),
+                "documents": list(extracted_map.keys()),
                 "authority_document": authority_doc,
-                "extracted_fields": extracted,
+                "extracted_fields": extracted_map,
                 "comparison": comparison,
+                "mode": mode,
                 "disclaimer": (
                     "CORE identifies text-level consistency differences only. "
                     "It does not authenticate documents or establish identity. "
@@ -1620,7 +1674,18 @@ with verify_tab:
     if report:
         st.markdown("---")
 
-        # Authority banner
+        if report.get("mode") == "single_file_records":
+            render_html(
+                '<div class="panel" style="border-color: var(--core-info);">'
+                '<div class="eyebrow">SINGLE-FILE MULTI-RECORD MODE</div>'
+                '<h3 style="margin-top:8px">Records split from one document</h3>'
+                '<p class="muted">'
+                'CORE extracted multiple student/person records from the single file '
+                'and compared them against each other.'
+                '</p>'
+                '</div>'
+            )
+
         if report.get("authority_document"):
             render_html(
                 f'<div class="panel" style="border-color: var(--core-accent);">'
@@ -1632,7 +1697,6 @@ with verify_tab:
 
         st.markdown("#### Verification summary")
 
-        # Count statuses
         exact_count = sum(
             1 for row in report["comparison"] if row["Status"] == "exact"
         )
@@ -1682,7 +1746,6 @@ with verify_tab:
 
         st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
 
-        # Helper for status labels
         def status_label(status):
             return {
                 "exact": ("Exact Match", "exact", "✓"),
@@ -1692,7 +1755,6 @@ with verify_tab:
                 "no_applicable": ("No Applicable", "na", "—"),
             }.get(status, ("Unknown", "na", "?"))
 
-        # Render each field as an interactive inspectable row
         for idx, row in enumerate(report["comparison"]):
             field = row["Field"]
             status = row["Status"]
@@ -1708,11 +1770,8 @@ with verify_tab:
                     f'<span class="badge {badge_class}">{icon} {html.escape(label)}</span>'
                 )
 
-                # Authority comparison
                 if report.get("authority_document"):
                     auth_val = row.get("AuthorityValue")
-                    auth_status = row.get("AuthorityStatus")
-
                     if auth_val:
                         render_html(
                             '<div style="margin-top:12px;">'
@@ -1728,10 +1787,9 @@ with verify_tab:
                             '</div>'
                         )
 
-                # Show all document values
                 render_html(
                     '<div class="diff-box">'
-                    '<div class="eyebrow">VALUES ACROSS DOCUMENTS</div>'
+                    '<div class="eyebrow">VALUES ACROSS DOCUMENTS / RECORDS</div>'
                     '</div>'
                 )
 
@@ -1747,14 +1805,10 @@ with verify_tab:
                         '</div>'
                     )
 
-                # Inline character diff for the first differing pair
                 if status in ("minor", "mismatch"):
-                    present = [
-                        (name, val) for name, val in values if val
-                    ]
+                    present = [(name, val) for name, val in values if val]
 
                     if len(present) >= 2:
-                        # If authority is set, diff against authority
                         if report.get("authority_document"):
                             auth_val = row.get("AuthorityValue") or ""
                             base_name = report["authority_document"]
@@ -1764,9 +1818,7 @@ with verify_tab:
                             ]
 
                             for other_name, other_val in others:
-                                diff_html = inline_char_diff(
-                                    auth_val, other_val
-                                )
+                                diff_html = inline_char_diff(auth_val, other_val)
                                 render_html(
                                     '<div class="diff-box">'
                                     f'<div class="eyebrow">'
@@ -1780,9 +1832,7 @@ with verify_tab:
                         else:
                             base_name, base_val = present[0]
                             for other_name, other_val in present[1:]:
-                                diff_html = inline_char_diff(
-                                    base_val, other_val
-                                )
+                                diff_html = inline_char_diff(base_val, other_val)
                                 render_html(
                                     '<div class="diff-box">'
                                     f'<div class="eyebrow">'
@@ -1794,7 +1844,6 @@ with verify_tab:
                                     '</div>'
                                 )
 
-                # Explanation
                 if row.get("Explanation"):
                     render_html(
                         '<div class="diff-box">'
@@ -1805,8 +1854,6 @@ with verify_tab:
                         '</div>'
                     )
 
-                # Human-in-the-loop inspection controls
-                # Only show controls for flagged fields
                 if status in ("minor", "mismatch", "partial"):
                     render_html(
                         '<div style="margin-top:14px;">'
@@ -1815,10 +1862,7 @@ with verify_tab:
                     )
 
                     key_prefix = f"dec_{idx}_{field}"
-
-                    current = st.session_state.verify_decisions.get(
-                        field, {}
-                    )
+                    current = st.session_state.verify_decisions.get(field, {})
 
                     c1, c2, c3 = st.columns(3)
 
@@ -1893,7 +1937,6 @@ with verify_tab:
                             f'</div>'
                         )
 
-        # Human decision summary
         st.markdown("---")
         st.markdown("#### Human-in-the-loop summary")
 
@@ -1943,7 +1986,6 @@ with verify_tab:
 
         st.warning(report["disclaimer"])
 
-        # Include decisions in exported report
         export_report = dict(report)
         export_report["inspector_decisions"] = decisions
 
@@ -1988,9 +2030,9 @@ with about_tab:
             '<div class="eyebrow">02 / DISCREPANCY INSPECTOR</div>'
             '<h3>CORE Verify</h3>'
             '<p class="muted">'
-            'Extracts fields from multiple files, detects exact matches, minor '
-            'spelling/initial variations and critical mismatches, shows character-level '
-            'diffs, and lets a human inspector accept, flag or reject each finding.'
+            'Works in two modes: compare multiple documents against each other, '
+            'or upload one student-list PDF and compare all records inside it. '
+            'Shows character-level diffs and lets a human inspector accept, flag or reject findings.'
             '</p>'
             '</div>'
         )
